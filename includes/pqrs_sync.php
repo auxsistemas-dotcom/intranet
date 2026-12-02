@@ -190,18 +190,19 @@ function sincronizarPQRS($pdo) {
     }
 
     // ============================================
-    // 4. Mensaje final
+    // 4. Mensaje final (Formato simplificado)
     // ============================================
-    $partes = [];
-    if ($resultado['insertadas'] > 0)        $partes[] = "{$resultado['insertadas']} nuevas";
-    if ($resultado['omitidas'] > 0)          $partes[] = "{$resultado['omitidas']} omitidas (ya existían)";
-    if ($resultado['errores'] > 0)           $partes[] = "{$resultado['errores']} con error";
-    if ($resultado['correos_enviados'] > 0)  $partes[] = "{$resultado['correos_enviados']} correos enviados";
-    if ($resultado['correos_fallidos'] > 0)  $partes[] = "{$resultado['correos_fallidos']} correos fallidos";
+    $nuevas = (int)$resultado['insertadas'];
+    $omitidas = (int)$resultado['omitidas'];
 
-    $resultado['mensaje'] = empty($partes)
-        ? 'No se encontraron PQRS nuevas.'
-        : '✅ Sincronización completada: ' . implode(', ', $partes) . '.';
+    // Si hubo errores, los mostramos para que no pasen desapercibidos
+    $sufijo_errores = ($resultado['errores'] > 0) ? " ({$resultado['errores']} con error)" : "";
+
+    if ($nuevas === 0 && $omitidas === 0 && $resultado['errores'] === 0) {
+        $resultado['mensaje'] = 'No se encontraron PQRS nuevas por importar.';
+    } else {
+        $resultado['mensaje'] = "✅ <strong>{$omitidas} PQRS ya sincronizadas</strong> - <strong>{$nuevas} nuevas</strong>{$sufijo_errores}.";
+    }
 
     return $resultado;
 }

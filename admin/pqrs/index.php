@@ -91,14 +91,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     try {
         $resultado = sincronizarPQRS($pdo);
         
+        // Usamos directamente el mensaje limpio que armamos en pqrs_sync.php
         $mensaje_final = $resultado['mensaje'];
-        
-        if (!empty($resultado['detalles'])) {
-            $mensaje_final .= '<br><br><strong>Detalles:</strong><br>';
-            foreach ($resultado['detalles'] as $detalle) {
-                $mensaje_final .= htmlspecialchars($detalle) . '<br>';
-            }
-        }
         
         if ($resultado['status'] === 'ok') {
             $_SESSION['mensaje'] = $mensaje_final;
