@@ -833,3 +833,164 @@ function enviarNotificacionRutaCreada($datos_ruta, $datos_conductor, $acompanant
     
     return enviarCorreo($destinatario, $asunto_email, $mensaje_html, $mensaje_texto);
 }
+
+// ============================================
+// CORREO: NUEVO TICKET CREADO (NOTIFICACIÓN A SISTEMAS)
+// ============================================
+function enviarNotificacionNuevoTicket($datos_ticket, $sede, $solicitante_nombre) {
+    
+    // 📧 Destinatarios de Sistemas
+    $destinatarios = [
+        'sistemas@armotor.com',
+        'auxsistemas@armotor.com',
+        'auxiliar.sistemas@armotor.com'
+    ];
+    
+    $url_base = getUrlBase();
+    
+    $codigo_ticket  = $datos_ticket['codigo']         ?? '';
+    $categoria      = $datos_ticket['categoria']      ?? '';
+    $urgencia       = $datos_ticket['urgencia']       ?? 'medio';
+    $descripcion    = $datos_ticket['descripcion']    ?? '';
+    $correo         = $datos_ticket['correo_contacto']?? '';
+    $celular        = $datos_ticket['celular']        ?? '';
+    $anydesk        = $datos_ticket['anydesk']        ?? '';
+    $ticket_id      = $datos_ticket['id']             ?? 0;
+    $fecha_limite   = $datos_ticket['fecha_limite']   ?? '';
+    
+    // Colores según urgencia
+    $colores_urgencia = [
+        'urgente' => ['bg' => '#fadbd8', 'color' => '#922b21', 'border' => '#e74c3c', 'texto' => '🚨 URGENTE'],
+        'alto'    => ['bg' => '#fef9e7', 'color' => '#7f6000', 'border' => '#f39c12', 'texto' => '⚠️ ALTO'],
+        'medio'   => ['bg' => '#d6eaf8', 'color' => '#1a5276', 'border' => '#3498db', 'texto' => '📌 MEDIO'],
+        'bajo'    => ['bg' => '#d5f5e3', 'color' => '#1a7a3a', 'border' => '#27ae60', 'texto' => '📋 BAJO']
+    ];
+    $u = $colores_urgencia[$urgencia] ?? $colores_urgencia['medio'];
+    
+    $fecha_limite_fmt = !empty($fecha_limite) ? date('d/m/Y H:i', strtotime($fecha_limite)) : '—';
+    
+    $mensaje_html = '
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <style>
+            body { font-family: Arial, sans-serif; color: #2c3e50; line-height: 1.6; margin: 0; padding: 0; }
+            .container { max-width: 600px; margin: 0 auto; padding: 20px; background: #f8f9fa; }
+            .header { background: linear-gradient(135deg, #12232b, #173742); padding: 30px 20px; text-align: center; border-radius: 10px 10px 0 0; }
+            .header h1 { color: #ffc107; margin: 0; font-size: 22px; }
+            .header p { color: #8aa8b8; margin: 8px 0 0; font-size: 13px; }
+            .content { background: white; padding: 30px 25px; border-radius: 0 0 10px 10px; }
+            .ticket-box { background: #e8f4f8; border: 2px solid #3498db; border-radius: 10px; padding: 15px; text-align: center; margin: 20px 0; }
+            .ticket-label { font-size: 11px; color: #1a5276; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; margin-bottom: 5px; }
+            .ticket-codigo { font-size: 24px; font-weight: 800; color: #2980b9; letter-spacing: 1.5px; margin: 0; }
+            .urgencia-banner { background: ' . $u['bg'] . '; color: ' . $u['color'] . '; border-left: 4px solid ' . $u['border'] . '; padding: 12px 18px; border-radius: 8px; margin: 15px 0; font-weight: 700; font-size: 15px; text-align: center; }
+            .detalle { background: #f8f9fa; padding: 15px; border-radius: 8px; margin: 15px 0; }
+            .detalle-item { padding: 10px 0; border-bottom: 1px solid #e9ecef; }
+            .detalle-item:last-child { border-bottom: none; }
+            .detalle-item .label { font-weight: 600; color: #7f8c8d; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+            .detalle-item .value { font-size: 15px; color: #12232b; margin-top: 3px; }
+            .btn { display: inline-block; padding: 12px 28px; background: #173742; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; }
+            .footer { text-align: center; font-size: 12px; color: #7f8c8d; margin-top: 25px; padding-top: 20px; border-top: 1px solid #e9ecef; }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h1>🎫 Nuevo Ticket de Soporte</h1>
+                <p>Sistema Intranet - ARMOTOR</p>
+            </div>
+            <div class="content">
+                <p>Equipo de <strong>Sistemas</strong>,</p>
+                <p>Se ha registrado un nuevo ticket que requiere atención.</p>
+
+                <div class="ticket-box">
+                    <div class="ticket-label">Código del Ticket</div>
+                    <p class="ticket-codigo">' . htmlspecialchars($codigo_ticket) . '</p>
+                </div>
+
+                <div class="urgencia-banner">
+                    ' . $u['texto'] . ' — Tiempo límite: ' . $fecha_limite_fmt . '
+                </div>
+
+                <div class="detalle">
+                    <div class="detalle-item">
+                        <div class="label">👤 Solicitante</div>
+                        <div class="value">' . htmlspecialchars($solicitante_nombre) . '</div>
+                    </div>
+                    <div class="detalle-item">
+                        <div class="label">🏢 Sede</div>
+                        <div class="value">' . htmlspecialchars($sede) . '</div>
+                    </div>
+                    <div class="detalle-item">
+                        <div class="label">📂 Categoría</div>
+                        <div class="value">' . htmlspecialchars($categoria) . '</div>
+                    </div>
+                    <div class="detalle-item">
+                        <div class="label">📝 Descripción</div>
+                        <div class="value">' . nl2br(htmlspecialchars($descripcion)) . '</div>
+                    </div>
+                    <div class="detalle-item">
+                        <div class="label">📧 Correo de contacto</div>
+                        <div class="value">' . htmlspecialchars($correo) . '</div>
+                    </div>
+                    <div class="detalle-item">
+                        <div class="label">📱 Celular</div>
+                        <div class="value">' . htmlspecialchars($celular) . '</div>
+                    </div>';
+    
+    if (!empty($anydesk)) {
+        $mensaje_html .= '
+                    <div class="detalle-item">
+                        <div class="label">💻 AnyDesk</div>
+                        <div class="value">' . htmlspecialchars($anydesk) . '</div>
+                    </div>';
+    }
+    
+    $mensaje_html .= '
+                </div>
+
+                <p style="text-align: center; margin-top: 25px;">
+                    <a href="' . $url_base . 'admin/tickets/ver.php?id=' . $ticket_id . '" class="btn">
+                        🔍 Ver Ticket en el Panel
+                    </a>
+                </p>
+            </div>
+            <div class="footer">
+                <p><strong>ARMOTOR</strong> - Sistema de Soporte Técnico</p>
+                <p>Este es un mensaje automático. Por favor no respondas a este correo.</p>
+            </div>
+        </div>
+    </body>
+    </html>';
+    
+    // Texto plano
+    $mensaje_texto  = "Nuevo Ticket de Soporte - ARMOTOR\n";
+    $mensaje_texto .= "================================\n\n";
+    $mensaje_texto .= "CÓDIGO: " . $codigo_ticket . "\n";
+    $mensaje_texto .= "URGENCIA: " . strtoupper($urgencia) . "\n";
+    $mensaje_texto .= "TIEMPO LÍMITE: " . $fecha_limite_fmt . "\n\n";
+    $mensaje_texto .= "Solicitante: " . $solicitante_nombre . "\n";
+    $mensaje_texto .= "Sede: " . $sede . "\n";
+    $mensaje_texto .= "Categoría: " . $categoria . "\n";
+    $mensaje_texto .= "Descripción: " . $descripcion . "\n";
+    $mensaje_texto .= "Correo: " . $correo . "\n";
+    $mensaje_texto .= "Celular: " . $celular . "\n";
+    if (!empty($anydesk)) {
+        $mensaje_texto .= "AnyDesk: " . $anydesk . "\n";
+    }
+    $mensaje_texto .= "\nVer ticket: " . $url_base . "admin/tickets/ver.php?id=" . $ticket_id . "\n\n";
+    $mensaje_texto .= "ARMOTOR - Sistema de Soporte Técnico\n";
+    
+    $asunto_email = "🎫 Nuevo Ticket " . $codigo_ticket . " (" . strtoupper($urgencia) . ") - " . $solicitante_nombre;
+    
+    // Enviar a los 3 correos (por si uno falla, intenta los demás)
+    $enviados = 0;
+    foreach ($destinatarios as $email) {
+        if (enviarCorreo($email, $asunto_email, $mensaje_html, $mensaje_texto)) {
+            $enviados++;
+        }
+    }
+    
+    return $enviados > 0;
+}

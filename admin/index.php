@@ -51,7 +51,8 @@ $modulos_admin = [
     ['url' => 'comercial/index.php', 'icono' => 'fa-handshake', 'nombre' => 'Comercial', 'modulo' => 'Comercial'],
     ['url' => 'pqrs/index.php', 'icono' => 'fa-bullhorn', 'nombre' => 'PQRSF', 'modulo' => 'PQRS'],
     ['url' => 'operacion_vehicular/index.php', 'icono' => 'fa-car', 'nombre' => 'Operación Vehicular', 'modulo' => 'Operación Vehicular'],
-    ['url' => 'directorio/index.php', 'icono' => 'fa-address-book', 'nombre' => 'Directorio Corporativo', 'modulo' => 'Directorio Corporativo']
+    ['url' => 'directorio/index.php', 'icono' => 'fa-address-book', 'nombre' => 'Directorio Corporativo', 'modulo' => 'Directorio Corporativo'],
+    ['url' => 'tickets/index.php', 'icono' => 'fa-ticket-alt', 'nombre' => 'Gestión de Tickets', 'modulo' => 'Sistemas']
 ];
 
 // Obtener estadísticas
