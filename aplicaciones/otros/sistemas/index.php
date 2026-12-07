@@ -1,5 +1,5 @@
 <?php
-// aplicaciones/otros/sistemas/index.php - Panel de Tickets del Usuario
+// aplicaciones/otros/sistemas/index.php - Panel de Tickets del Usuario (con Paginación)
 require_once '../../../includes/config.php';
 require_once '../../../includes/auth_check.php';
 
@@ -31,7 +31,26 @@ $stmt_kpi->execute([$usuario_id]);
 $kpis = $stmt_kpi->fetch(PDO::FETCH_ASSOC);
 
 // ============================================
-// LISTADO DE TICKETS DEL USUARIO
+// PAGINACIÓN
+// ============================================
+$por_pagina = 5; // 🆕 5 tickets por página
+$pagina_actual = isset($_GET['pagina']) ? max(1, intval($_GET['pagina'])) : 1;
+
+// Contar total de tickets del usuario
+$stmt_total = $pdo->prepare("SELECT COUNT(*) as total FROM tickets WHERE usuario_id = ?");
+$stmt_total->execute([$usuario_id]);
+$total_registros = $stmt_total->fetch(PDO::FETCH_ASSOC)['total'] ?? 0;
+
+$total_paginas = max(1, ceil($total_registros / $por_pagina));
+
+if ($pagina_actual > $total_paginas) {
+    $pagina_actual = $total_paginas;
+}
+
+$offset = ($pagina_actual - 1) * $por_pagina;
+
+// ============================================
+// LISTADO DE TICKETS DEL USUARIO (PAGINADO)
 // ============================================
 $stmt_tickets = $pdo->prepare("
     SELECT t.*, c.nombre as categoria_nombre 
@@ -39,6 +58,7 @@ $stmt_tickets = $pdo->prepare("
     LEFT JOIN ticket_categorias c ON t.categoria_id = c.id
     WHERE t.usuario_id = ?
     ORDER BY t.creado_el DESC
+    LIMIT $por_pagina OFFSET $offset
 ");
 $stmt_tickets->execute([$usuario_id]);
 $tickets = $stmt_tickets->fetchAll(PDO::FETCH_ASSOC);
@@ -112,11 +132,27 @@ $tickets = $stmt_tickets->fetchAll(PDO::FETCH_ASSOC);
         .empty-state { text-align: center; padding: 40px; color: #7f8c8d; }
         .empty-state i { font-size: 50px; color: #d3d3d3; margin-bottom: 15px; }
 
+        /* ===== PAGINACIÓN ===== */
+        .paginacion { display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 25px; padding-top: 20px; border-top: 1px solid #f0f0f0; }
+        .pag-btn { min-width: 38px; height: 38px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; background: white; border: 1.5px solid #e0e0e0; border-radius: 8px; color: #2c3e50; font-size: 13px; font-weight: 600; text-decoration: none; transition: all 0.25s ease; cursor: pointer; }
+        .pag-btn:hover:not(.disabled):not(.activa) { background: #f8f9fa; border-color: #173742; color: #173742; transform: translateY(-2px); }
+        .pag-btn.activa { background: linear-gradient(135deg, #173742, #1a4a55); border-color: #173742; color: white; cursor: default; }
+        .pag-btn.disabled { opacity: 0.35; cursor: not-allowed; background: #f8f9fa; color: #b0b0b0; }
+        .pag-btn.pag-nav { background: #f8f9fa; color: #445960; }
+        .pag-btn.pag-nav:hover:not(.disabled) { background: #173742; color: white; border-color: #173742; }
+        .pag-ellipsis { color: #b0b0b0; font-weight: 700; padding: 0 4px; }
+        .pag-info { margin-left: 12px; font-size: 12.5px; color: #7f8c8d; }
+        .pag-info strong { color: #173742; }
+
         @media (max-width: 768px) {
             .header .container { flex-direction: column; gap: 15px; text-align: center; }
             .dashboard-cards { grid-template-columns: repeat(2, 1fr); }
             .ticket-item { flex-direction: column; align-items: flex-start; }
             .btn-ver { width: 100%; justify-content: center; }
+            .paginacion { gap: 4px; }
+            .pag-btn { min-width: 34px; height: 34px; font-size: 12px; padding: 0 8px; }
+            .pag-ellipsis { padding: 0 2px; }
+            .pag-info { width: 100%; text-align: center; margin-left: 0; margin-top: 10px; }
         }
     </style>
 </head>
@@ -135,7 +171,7 @@ $tickets = $stmt_tickets->fetchAll(PDO::FETCH_ASSOC);
 
     <div class="container">
         <?php if ($mensaje): ?>
-            <div class="mensaje-exito"><i class="fas fa-check-circle"></i> <?php echo $mensaje; ?></div>
+            <div class="mensaje-exito" id="mensajeExito"><i class="fas fa-check-circle"></i> <?php echo $mensaje; ?></div>
         <?php endif; ?>
         <?php if ($error): ?>
             <div class="mensaje-error"><i class="fas fa-exclamation-circle"></i> <?php echo $error; ?></div>
@@ -199,8 +235,82 @@ $tickets = $stmt_tickets->fetchAll(PDO::FETCH_ASSOC);
                         </a>
                     </div>
                 <?php endforeach; ?>
+
+                <!-- 🆕 PAGINACIÓN -->
+                <?php if ($total_paginas > 1): ?>
+                    <div class="paginacion">
+                        <?php if ($pagina_actual > 1): ?>
+                            <a href="?pagina=1" class="pag-btn pag-nav" title="Primera">
+                                <i class="fas fa-angle-double-left"></i>
+                            </a>
+                            <a href="?pagina=<?php echo $pagina_actual - 1; ?>" class="pag-btn pag-nav" title="Anterior">
+                                <i class="fas fa-angle-left"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-double-left"></i></span>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-left"></i></span>
+                        <?php endif; ?>
+
+                        <?php
+                        $rango = 2;
+                        $inicio = max(1, $pagina_actual - $rango);
+                        $fin = min($total_paginas, $pagina_actual + $rango);
+
+                        if ($inicio > 1) {
+                            echo '<a href="?pagina=1" class="pag-btn">1</a>';
+                            if ($inicio > 2) echo '<span class="pag-ellipsis">...</span>';
+                        }
+
+                        for ($i = $inicio; $i <= $fin; $i++) {
+                            $clase = $i == $pagina_actual ? 'pag-btn activa' : 'pag-btn';
+                            echo '<a href="?pagina=' . $i . '" class="' . $clase . '">' . $i . '</a>';
+                        }
+
+                        if ($fin < $total_paginas) {
+                            if ($fin < $total_paginas - 1) echo '<span class="pag-ellipsis">...</span>';
+                            echo '<a href="?pagina=' . $total_paginas . '" class="pag-btn">' . $total_paginas . '</a>';
+                        }
+                        ?>
+
+                        <?php if ($pagina_actual < $total_paginas): ?>
+                            <a href="?pagina=<?php echo $pagina_actual + 1; ?>" class="pag-btn pag-nav" title="Siguiente">
+                                <i class="fas fa-angle-right"></i>
+                            </a>
+                            <a href="?pagina=<?php echo $total_paginas; ?>" class="pag-btn pag-nav" title="Última">
+                                <i class="fas fa-angle-double-right"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-right"></i></span>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-double-right"></i></span>
+                        <?php endif; ?>
+
+                        <div class="pag-info">
+                            Página <strong><?php echo $pagina_actual; ?></strong> de <strong><?php echo $total_paginas; ?></strong>
+                            (<?php echo $total_registros; ?> tickets)
+                        </div>
+                    </div>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
+
+    <!-- ============================================ -->
+    <!-- SCRIPT PARA OCULTAR LA NOTIFICACIÓN (2 SEG) -->
+    <!-- ============================================ -->
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const mensajeExito = document.getElementById('mensajeExito');
+
+            if (mensajeExito) {
+                setTimeout(function() {
+                    mensajeExito.style.transition = 'opacity 0.5s ease';
+                    mensajeExito.style.opacity = '0';
+                    setTimeout(function() {
+                        mensajeExito.remove();
+                    }, 500);
+                }, 2000);
+            }
+        });
+    </script>
 </body>
 </html>

@@ -19,35 +19,27 @@ if ($rol_usuario !== 1 && $rol_usuario !== 2) {
 // FUNCIÓN PARA CALCULAR EL TIEMPO RESTANTE (SLA)
 // ============================================
 function calcularTiempoRestante($fecha_limite, $estado) {
-    // Si el ticket ya está cerrado, no mostramos contador
     if ($estado === 'cerrado') return null;
     if (empty($fecha_limite)) return null;
     
     $ahora = new DateTime();
     $limite = new DateTime($fecha_limite);
     
-    // Si ya pasó la fecha límite (Vencido)
     if ($ahora > $limite) {
         $diferencia = $ahora->diff($limite);
         $minutos_vencido = ($diferencia->days * 24 * 60) + ($diferencia->h * 60) + $diferencia->i;
         return ['texto' => 'Vencido hace ' . $minutos_vencido . ' min', 'clase' => 'vencido'];
     }
     
-    // Si aún hay tiempo
     $diferencia = $ahora->diff($limite);
     $minutos = ($diferencia->days * 24 * 60) + ($diferencia->h * 60) + $diferencia->i;
     
-    // Si faltan 5 minutos o menos, se pone rojo (alerta)
     if ($minutos <= 5) {
         return ['texto' => '¡Quedan ' . $minutos . ' min!', 'clase' => 'urgente'];
     }
-    
-    // Si falta menos de la mitad del tiempo (opcional), se pone naranja
     if ($minutos <= 15) {
         return ['texto' => 'Quedan ' . $minutos . ' min', 'clase' => 'advertencia'];
     }
-    
-    // Tiempo normal (Verde)
     return ['texto' => 'Quedan ' . $minutos . ' min', 'clase' => 'a-tiempo'];
 }
 
@@ -59,7 +51,6 @@ $filtro_categoria = $_GET['categoria'] ?? '';
 $filtro_gestor = $_GET['gestor'] ?? '';
 $filtro_buscar = trim($_GET['buscar'] ?? '');
 
-// 🔒 REGLA DE ORO: En esta vista NUNCA se muestran los cerrados
 $where = ["t.estado != 'cerrado'"];
 $params = [];
 
@@ -87,9 +78,28 @@ if (!empty($filtro_gestor)) {
 $where_clause = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
 
 // ============================================
+// PAGINACIÓN
+// ============================================
+$por_pagina = 10; // 🆕 10 tickets por página
+$pagina_actual = isset($_GET['pagina']) ? max(1, intval($_GET['pagina'])) : 1;
+
+// Contar total con filtros aplicados
+$sql_count = "SELECT COUNT(*) as total FROM tickets t $where_clause";
+$stmt_count = $pdo->prepare($sql_count);
+$stmt_count->execute($params);
+$total_registros = $stmt_count->fetch(PDO::FETCH_ASSOC)['total'] ?? 0;
+
+$total_paginas = max(1, ceil($total_registros / $por_pagina));
+
+if ($pagina_actual > $total_paginas) {
+    $pagina_actual = $total_paginas;
+}
+
+$offset = ($pagina_actual - 1) * $por_pagina;
+
+// ============================================
 // ESTADÍSTICAS (KPIs)
 // ============================================
-// 1. KPIs de Activos
 $stmt_kpi_activos = $pdo->query("
     SELECT 
         COUNT(*) as total,
@@ -100,12 +110,11 @@ $stmt_kpi_activos = $pdo->query("
 ");
 $kpis_activos = $stmt_kpi_activos->fetch(PDO::FETCH_ASSOC);
 
-// 2. KPI Histórico (Solo cerrados)
 $stmt_kpi_cerrados = $pdo->query("SELECT COUNT(*) as total FROM tickets WHERE estado = 'cerrado'");
 $total_cerrados = $stmt_kpi_cerrados->fetch(PDO::FETCH_ASSOC)['total'];
 
 // ============================================
-// LISTADO DE TICKETS (Activos)
+// LISTADO DE TICKETS (PAGINADO)
 // ============================================
 $sql = "SELECT t.*, 
                u.nombre_completo as usuario_nombre, 
@@ -122,17 +131,26 @@ $sql = "SELECT t.*,
                 WHEN 'abierto' THEN 1 
                 WHEN 'en_proceso' THEN 2 
             END, 
-            t.creado_el DESC";
+            t.creado_el DESC
+        LIMIT $por_pagina OFFSET $offset";
 
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $tickets = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+// ============================================
+// HELPER: URL con página preservando filtros
+// ============================================
+function url_con_pagina($pagina) {
+    $params = $_GET;
+    $params['pagina'] = $pagina;
+    return '?' . http_build_query($params);
+}
+
 // Traer datos para los filtros
 $categorias = $pdo->query("SELECT id, nombre FROM ticket_categorias WHERE activo = 1 ORDER BY nombre ASC")->fetchAll(PDO::FETCH_ASSOC);
 $gestores = $pdo->query("SELECT u.id, u.nombre_completo FROM usuarios u INNER JOIN ticket_gestores tg ON tg.usuario_id = u.id WHERE tg.activo = 1 ORDER BY u.nombre_completo ASC")->fetchAll(PDO::FETCH_ASSOC);
 
-// Mensajes de sesión
 $mensaje = $_SESSION['mensaje'] ?? '';
 $error = $_SESSION['error'] ?? '';
 unset($_SESSION['mensaje'], $_SESSION['error']);
@@ -157,16 +175,13 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
         .logo h1 { color: white; font-size: 24px; font-weight: 700; margin: 0; }
         .logo small { color: #8aa8b8; font-size: 14px; font-weight: 300; }
         
-        /* Contenedor de Botones del Header */
         .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
         
         .btn-volver { background: #445960; color: white; padding: 10px 20px; text-decoration: none; border-radius: 8px; transition: all 0.3s ease; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; border: none; cursor: pointer; }
         .btn-volver:hover { background: #ffc107; color: #12232b; transform: translateY(-2px); }
         
-        /* Botones específicos */
         .btn-gestor { background: #7f8d7f; color: white; }
         .btn-gestor:hover { background: #9bb09b; color: white; }
-
         .btn-estadisticas { background: #3498db; color: white; }
         .btn-estadisticas:hover { background: #2980b9; color: white; }
 
@@ -238,6 +253,18 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
         .empty-state { text-align: center; padding: 30px; color: #7f8c8d; }
         .empty-state i { font-size: 40px; color: #d3d3d3; margin-bottom: 10px; }
 
+        /* ===== PAGINACIÓN ===== */
+        .paginacion { display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 25px; padding-top: 20px; border-top: 1px solid #f0f0f0; }
+        .pag-btn { min-width: 38px; height: 38px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; background: white; border: 1.5px solid #e0e0e0; border-radius: 8px; color: #2c3e50; font-size: 13px; font-weight: 600; text-decoration: none; transition: all 0.25s ease; cursor: pointer; }
+        .pag-btn:hover:not(.disabled):not(.activa) { background: #f8f9fa; border-color: #173742; color: #173742; transform: translateY(-2px); }
+        .pag-btn.activa { background: linear-gradient(135deg, #173742, #1a4a55); border-color: #173742; color: white; cursor: default; }
+        .pag-btn.disabled { opacity: 0.35; cursor: not-allowed; background: #f8f9fa; color: #b0b0b0; }
+        .pag-btn.pag-nav { background: #f8f9fa; color: #445960; }
+        .pag-btn.pag-nav:hover:not(.disabled) { background: #173742; color: white; border-color: #173742; }
+        .pag-ellipsis { color: #b0b0b0; font-weight: 700; padding: 0 4px; }
+        .pag-info { margin-left: 12px; font-size: 12.5px; color: #7f8c8d; }
+        .pag-info strong { color: #173742; }
+
         @media (max-width: 768px) {
             .header .container { flex-direction: column; gap: 15px; text-align: center; }
             .header-actions { justify-content: center; width: 100%; flex-direction: column; }
@@ -246,6 +273,10 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
             .filtros-fila { flex-direction: column; }
             .filtro-grupo { width: 100%; }
             .btn-filtrar, .btn-limpiar { width: 100%; justify-content: center; }
+            .paginacion { gap: 4px; }
+            .pag-btn { min-width: 34px; height: 34px; font-size: 12px; padding: 0 8px; }
+            .pag-ellipsis { padding: 0 2px; }
+            .pag-info { width: 100%; text-align: center; margin-left: 0; margin-top: 10px; }
         }
     </style>
 </head>
@@ -257,7 +288,6 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
                 <small style="color: #8aa8b8;">| Soporte Técnico</small>
             </div>
             
-            <!-- CONTENEDOR DE BOTONES ORGANIZADO -->
             <div class="header-actions">
                 <a href="estadisticas.php" class="btn-volver btn-estadisticas">
                     <i class="fas fa-chart-line"></i> Estadísticas
@@ -297,7 +327,6 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
                 <div class="numero"><?php echo $kpis_activos['en_proceso'] ?? 0; ?></div>
                 <div class="label">En Proceso</div>
             </a>
-            <!-- KPI DE HISTÓRICO -->
             <a href="historicos.php" class="card-dashboard">
                 <div class="icon cerrados"><i class="fas fa-archive"></i></div>
                 <div class="numero"><?php echo $total_cerrados; ?></div>
@@ -307,7 +336,15 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
 
         <!-- LISTA -->
         <div class="card">
-            <h2><i class="fas fa-list"></i> Gestión de Tickets</h2>
+            <h2>
+                <i class="fas fa-list"></i> Gestión de Tickets
+                <span style="font-size: 13px; font-weight: 400; color: #7f8c8d;">
+                    (<?php echo $total_registros; ?> en total
+                    <?php if ($total_paginas > 1): ?>
+                        · mostrando <?php echo $offset + 1; ?>–<?php echo min($offset + $por_pagina, $total_registros); ?>
+                    <?php endif; ?>)
+                </span>
+            </h2>
 
             <!-- Filtros -->
             <div class="filtros-container">
@@ -413,6 +450,60 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
                         </tbody>
                     </table>
                 </div>
+
+                <!-- ===== PAGINACIÓN ===== -->
+                <?php if ($total_paginas > 1): ?>
+                    <div class="paginacion">
+                        <?php if ($pagina_actual > 1): ?>
+                            <a href="<?php echo url_con_pagina(1); ?>" class="pag-btn pag-nav" title="Primera">
+                                <i class="fas fa-angle-double-left"></i>
+                            </a>
+                            <a href="<?php echo url_con_pagina($pagina_actual - 1); ?>" class="pag-btn pag-nav" title="Anterior">
+                                <i class="fas fa-angle-left"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-double-left"></i></span>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-left"></i></span>
+                        <?php endif; ?>
+
+                        <?php
+                        $rango = 2;
+                        $inicio = max(1, $pagina_actual - $rango);
+                        $fin = min($total_paginas, $pagina_actual + $rango);
+
+                        if ($inicio > 1) {
+                            echo '<a href="' . url_con_pagina(1) . '" class="pag-btn">1</a>';
+                            if ($inicio > 2) echo '<span class="pag-ellipsis">...</span>';
+                        }
+
+                        for ($i = $inicio; $i <= $fin; $i++) {
+                            $clase = $i == $pagina_actual ? 'pag-btn activa' : 'pag-btn';
+                            echo '<a href="' . url_con_pagina($i) . '" class="' . $clase . '">' . $i . '</a>';
+                        }
+
+                        if ($fin < $total_paginas) {
+                            if ($fin < $total_paginas - 1) echo '<span class="pag-ellipsis">...</span>';
+                            echo '<a href="' . url_con_pagina($total_paginas) . '" class="pag-btn">' . $total_paginas . '</a>';
+                        }
+                        ?>
+
+                        <?php if ($pagina_actual < $total_paginas): ?>
+                            <a href="<?php echo url_con_pagina($pagina_actual + 1); ?>" class="pag-btn pag-nav" title="Siguiente">
+                                <i class="fas fa-angle-right"></i>
+                            </a>
+                            <a href="<?php echo url_con_pagina($total_paginas); ?>" class="pag-btn pag-nav" title="Última">
+                                <i class="fas fa-angle-double-right"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-right"></i></span>
+                            <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-double-right"></i></span>
+                        <?php endif; ?>
+
+                        <div class="pag-info">
+                            Página <strong><?php echo $pagina_actual; ?></strong> de <strong><?php echo $total_paginas; ?></strong>
+                        </div>
+                    </div>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
