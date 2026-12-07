@@ -19,11 +19,6 @@ $usuario_id  = (int)$_SESSION['usuario_id'];
 // ============================================
 // ✅ CONTROL DE ACCESO
 // ============================================
-// Admin (1)                          → al panel admin
-// Supervisor (2) CON permiso PQRS    → al panel admin
-// Supervisor (2) SIN permiso PQRS    → SE QUEDA AQUÍ como gestor
-// Rol 3                              → SE QUEDA AQUÍ como gestor
-
 $es_supervisor_de_pqrs = false;
 
 if ($rol_usuario === 1) {
@@ -45,17 +40,14 @@ if ($rol_usuario === 1) {
     }
 }
 
-// Solo los supervisores reales de PQRS van al panel admin
 if ($es_supervisor_de_pqrs) {
     header('Location: ../../../admin/pqrs/index.php');
     exit();
 }
 
-// Los demás (rol 3 y supervisor sin permiso PQRS) siguen aquí como gestores
 $usuario = obtenerUsuario();
 $nombre_usuario = $usuario['nombre_completo'];
 
-// 🔑 Aplicar vencimientos pendientes
 aplicarVencimientosPendientes($pdo);
 
 // ============================================
@@ -106,6 +98,7 @@ $filtro_fecha_desde = $_GET['fecha_desde'] ?? '';
 $filtro_fecha_hasta = $_GET['fecha_hasta'] ?? '';
 $filtro_busqueda    = trim($_GET['q']      ?? '');
 $filtro_buscar_codigo = trim($_GET['buscar_codigo'] ?? '');
+$filtro_placa       = trim($_GET['placa'] ?? ''); // 🆕
 
 // ============================================
 // 6. CONSTRUIR WHERE
@@ -121,7 +114,7 @@ $where[] = "(
 $params[] = $usuario_id;
 $params[] = $usuario_id;
 
-// 🔒 SOLO ACTIVAS: excluir análisis y cerrado (esos van a Análisis Serv. Cliente)
+// 🔒 SOLO ACTIVAS
 $where[] = "p.estado IN ('abierto', 'en_proceso')";
 
 // 🔍 Filtro por código PQRSF
@@ -130,7 +123,13 @@ if (!empty($filtro_buscar_codigo)) {
     $params[] = '%' . $filtro_buscar_codigo . '%';
 }
 
-// Filtro por estado (solo si es abierto o en_proceso)
+// 🆕 Filtro por placa
+if (!empty($filtro_placa)) {
+    $where[] = "p.placa LIKE ?";
+    $params[] = '%' . $filtro_placa . '%';
+}
+
+// Filtro por estado
 if (!empty($filtro_estado) && in_array($filtro_estado, ['abierto', 'en_proceso'])) {
     $where[] = "p.estado = ?";
     $params[] = $filtro_estado;
@@ -169,10 +168,11 @@ switch ($filtro_fecha) {
         break;
 }
 
-// Filtro de búsqueda general
+// Filtro de búsqueda general (incluye placa también)
 if (!empty($filtro_busqueda)) {
-    $where[] = "(p.codigo LIKE ? OR p.asunto LIKE ? OR p.nombre_completo LIKE ? OR p.documento LIKE ?)";
+    $where[] = "(p.codigo LIKE ? OR p.asunto LIKE ? OR p.nombre_completo LIKE ? OR p.documento LIKE ? OR p.placa LIKE ?)";
     $busqueda_like = '%' . $filtro_busqueda . '%';
+    $params[] = $busqueda_like;
     $params[] = $busqueda_like;
     $params[] = $busqueda_like;
     $params[] = $busqueda_like;
@@ -276,10 +276,12 @@ if (isset($_SESSION['error'])) {
     unset($_SESSION['error']);
 }
 
+// ¿Hay filtros activos? (incluye placa)
 $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) 
     || ($filtro_fecha !== 'todos' && !empty($filtro_fecha))
     || !empty($filtro_busqueda)
-    || !empty($filtro_buscar_codigo);
+    || !empty($filtro_buscar_codigo)
+    || !empty($filtro_placa); // 🆕
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -295,266 +297,61 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
         .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
 
         /* ===== HEADER ===== */
-        .header {
-            background: #12232b;
-            margin-bottom: 30px;
-            border-bottom: 3px solid #173742;
-        }
-        .header .container {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
+        .header { background: #12232b; margin-bottom: 30px; border-bottom: 3px solid #173742; }
+        .header .container { display: flex; justify-content: space-between; align-items: center; }
         .logo img { width: 130px; }
         .logo-subtitle { color: #8aa8b8; font-size: 14px; margin-top: -5px; }
-        .btn-volver {
-            background: #445960;
-            color: white;
-            padding: 8px 15px;
-            text-decoration: none;
-            border-radius: 8px;
-            transition: all 0.3s;
-            font-size: 14px;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-        }
+        .btn-volver { background: #445960; color: white; padding: 8px 15px; text-decoration: none; border-radius: 8px; transition: all 0.3s; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
         .btn-volver:hover { background: #ffc107; color: #12232b; transform: translateY(-2px); }
 
         /* ===== BIENVENIDA ===== */
-        .bienvenida {
-            background: linear-gradient(135deg, #12232b, #173742);
-            border-radius: 16px;
-            padding: 25px 30px;
-            margin-bottom: 25px;
-            color: white;
-            display: flex;
-            align-items: center;
-            gap: 20px;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
-            flex-wrap: wrap;
-        }
-        .bienvenida .icono-user {
-            width: 60px;
-            height: 60px;
-            background: rgba(255,193,7,0.15);
-            color: #ffc107;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 26px;
-            flex-shrink: 0;
-        }
+        .bienvenida { background: linear-gradient(135deg, #12232b, #173742); border-radius: 16px; padding: 25px 30px; margin-bottom: 25px; color: white; display: flex; align-items: center; gap: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); flex-wrap: wrap; }
+        .bienvenida .icono-user { width: 60px; height: 60px; background: rgba(255,193,7,0.15); color: #ffc107; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 26px; flex-shrink: 0; }
         .bienvenida h2 { font-size: 20px; margin-bottom: 3px; }
         .bienvenida p { font-size: 13px; color: #8aa8b8; }
 
         /* ===== MENSAJES FLASH ===== */
-        .mensaje-exito, .mensaje-error {
-            padding: 12px 18px;
-            border-radius: 8px;
-            margin-bottom: 20px;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 14px;
-        }
+        .mensaje-exito, .mensaje-error { padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; display: flex; align-items: center; gap: 10px; font-size: 14px; }
         .mensaje-exito { background: #d4edda; color: #155724; border-left: 4px solid #27ae60; }
         .mensaje-error { background: #f8d7da; color: #721c24; border-left: 4px solid #e74c3c; }
 
-        /* ===== DASHBOARD CARDS ===== */
-        .dashboard-cards {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 15px;
-            margin-bottom: 25px;
-        }
-        @media (max-width: 992px) { .dashboard-cards { grid-template-columns: repeat(2, 1fr); } }
-        @media (max-width: 480px) { .dashboard-cards { grid-template-columns: 1fr; } }
-
-        .card-dashboard {
-            background: white;
-            border-radius: 12px;
-            padding: 18px;
-            text-align: center;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.08);
-            transition: transform 0.3s;
-            border-top: 4px solid;
-            text-decoration: none;
-            color: inherit;
-            display: block;
-        }
+        /* ===== DASHBOARD ===== */
+        .dashboard-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 25px; }
+        .card-dashboard { background: white; border-radius: 12px; padding: 18px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.08); transition: transform 0.3s; border-top: 4px solid; text-decoration: none; color: inherit; display: block; }
         .card-dashboard:hover { transform: translateY(-5px); }
         .card-dashboard i { font-size: 26px; margin-bottom: 6px; }
         .card-dashboard .numero { font-size: 24px; font-weight: 700; color: #12232b; }
         .card-dashboard .label { font-size: 11px; color: #7f8c8d; font-weight: 500; }
-
-        .card-dashboard.total { border-color: #173742; }
-        .card-dashboard.total i { color: #173742; }
-        .card-dashboard.abierto { border-color: #f39c12; }
-        .card-dashboard.abierto i { color: #f39c12; }
-        .card-dashboard.proceso { border-color: #3498db; }
-        .card-dashboard.proceso i { color: #3498db; }
-        .card-dashboard.analisis { 
-            border-color: #9b59b6;
-            background: linear-gradient(135deg, #ffffff, #f8f0fc);
-        }
+        .card-dashboard.total { border-color: #173742; } .card-dashboard.total i { color: #173742; }
+        .card-dashboard.abierto { border-color: #f39c12; } .card-dashboard.abierto i { color: #f39c12; }
+        .card-dashboard.proceso { border-color: #3498db; } .card-dashboard.proceso i { color: #3498db; }
+        .card-dashboard.analisis { border-color: #9b59b6; background: linear-gradient(135deg, #ffffff, #f8f0fc); }
         .card-dashboard.analisis i { color: #9b59b6; }
-        .card-dashboard.analisis:hover {
-            background: linear-gradient(135deg, #f8f0fc, #ebdef0);
-        }
 
         /* ===== CARD ===== */
-        .card {
-            background: white;
-            border-radius: 16px;
-            padding: 25px;
-            margin-bottom: 25px;
-            box-shadow: 0 2px 15px rgba(0,0,0,0.08);
-        }
-        .card h2 {
-            font-size: 18px;
-            color: #12232b;
-            margin-bottom: 20px;
-            border-left: 4px solid #173742;
-            padding-left: 15px;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
+        .card { background: white; border-radius: 16px; padding: 25px; margin-bottom: 25px; box-shadow: 0 2px 15px rgba(0,0,0,0.08); }
+        .card h2 { font-size: 18px; color: #12232b; margin-bottom: 20px; border-left: 4px solid #173742; padding-left: 15px; display: flex; align-items: center; gap: 10px; }
 
         /* ===== FILTROS ===== */
-        .filtros-container {
-            margin-bottom: 25px;
-            background: #f8f9fa;
-            padding: 20px;
-            border-radius: 12px;
-            border: 1px solid #e9ecef;
-        }
-        .filtros-container form {
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-        }
-        .filtros-fila {
-            display: flex;
-            gap: 15px;
-            flex-wrap: wrap;
-        }
-        .filtro-grupo {
-            flex: 1;
-            min-width: 160px;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-        }
-        .filtro-grupo label {
-            font-size: 12px;
-            font-weight: 600;
-            color: #445960;
-            text-transform: uppercase;
-            letter-spacing: 0.3px;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
+        .filtros-container { margin-bottom: 25px; background: #f8f9fa; padding: 20px; border-radius: 12px; border: 1px solid #e9ecef; }
+        .filtros-container form { display: flex; flex-direction: column; gap: 15px; }
+        .filtros-fila { display: flex; gap: 15px; flex-wrap: wrap; }
+        .filtro-grupo { flex: 1; min-width: 160px; display: flex; flex-direction: column; gap: 6px; }
+        .filtro-grupo label { font-size: 12px; font-weight: 600; color: #445960; text-transform: uppercase; letter-spacing: 0.3px; display: flex; align-items: center; gap: 6px; }
         .filtro-grupo label i { color: #173742; font-size: 12px; }
-        .filtro-grupo select,
-        .filtro-grupo input[type="date"],
-        .filtro-grupo input[type="text"] {
-            padding: 10px 12px;
-            border: 2px solid #e0e0e0;
-            border-radius: 8px;
-            font-family: 'Poppins', sans-serif;
-            font-size: 13px;
-            background: white;
-            transition: all 0.3s ease;
-            color: #2c3e50;
-        }
-        .filtro-grupo select:focus,
-        .filtro-grupo input:focus {
-            outline: none;
-            border-color: #173742;
-            box-shadow: 0 0 0 3px rgba(23,55,66,0.1);
-        }
-
-        .filtros-acciones {
-            display: flex;
-            gap: 10px;
-            flex-wrap: wrap;
-            justify-content: flex-end;
-            padding-top: 5px;
-        }
-        .btn-filtrar {
-            background: linear-gradient(135deg, #173742, #1a4a55);
-            color: white;
-            padding: 11px 24px;
-            border: none;
-            border-radius: 8px;
-            cursor: pointer;
-            font-family: 'Poppins', sans-serif;
-            font-weight: 600;
-            font-size: 13px;
-            transition: all 0.3s ease;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            box-shadow: 0 4px 12px rgba(23,55,66,0.2);
-        }
+        .filtro-grupo select, .filtro-grupo input[type="date"], .filtro-grupo input[type="text"] { padding: 10px 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-family: 'Poppins', sans-serif; font-size: 13px; background: white; transition: all 0.3s ease; color: #2c3e50; }
+        .filtro-grupo select:focus, .filtro-grupo input:focus { outline: none; border-color: #173742; box-shadow: 0 0 0 3px rgba(23,55,66,0.1); }
+        .filtros-acciones { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; padding-top: 5px; }
+        .btn-filtrar { background: linear-gradient(135deg, #173742, #1a4a55); color: white; padding: 11px 24px; border: none; border-radius: 8px; cursor: pointer; font-family: 'Poppins', sans-serif; font-weight: 600; font-size: 13px; transition: all 0.3s ease; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 4px 12px rgba(23,55,66,0.2); }
         .btn-filtrar:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(23,55,66,0.3); }
-        .btn-limpiar {
-            background: #ecf0f1;
-            color: #2c3e50;
-            padding: 11px 20px;
-            text-decoration: none;
-            border-radius: 8px;
-            font-family: 'Poppins', sans-serif;
-            font-weight: 600;
-            font-size: 13px;
-            transition: all 0.3s ease;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-        }
+        .btn-limpiar { background: #ecf0f1; color: #2c3e50; padding: 11px 20px; text-decoration: none; border-radius: 8px; font-family: 'Poppins', sans-serif; font-weight: 600; font-size: 13px; transition: all 0.3s ease; display: inline-flex; align-items: center; gap: 8px; }
         .btn-limpiar:hover { background: #e74c3c; color: white; transform: translateY(-2px); }
 
         /* ===== CHIPS ===== */
-        .chips-filtros-activos {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-            margin-bottom: 20px;
-            padding: 12px 15px;
-            background: #f8f9fa;
-            border-radius: 10px;
-            border-left: 3px solid #e67e22;
-        }
-        .chips-label {
-            font-size: 12px;
-            font-weight: 600;
-            color: #445960;
-            text-transform: uppercase;
-            letter-spacing: 0.3px;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
+        .chips-filtros-activos { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; padding: 12px 15px; background: #f8f9fa; border-radius: 10px; border-left: 3px solid #e67e22; }
+        .chips-label { font-size: 12px; font-weight: 600; color: #445960; text-transform: uppercase; letter-spacing: 0.3px; display: flex; align-items: center; gap: 6px; }
         .chips-label i { color: #e67e22; }
-        .chip-filtro {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: white;
-            color: #173742;
-            padding: 5px 10px 5px 12px;
-            border-radius: 20px;
-            font-size: 12px;
-            font-weight: 600;
-            text-decoration: none;
-            border: 1px solid #d3d3d3;
-            transition: all 0.25s ease;
-        }
+        .chip-filtro { display: inline-flex; align-items: center; gap: 6px; background: white; color: #173742; padding: 5px 10px 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; text-decoration: none; border: 1px solid #d3d3d3; transition: all 0.25s ease; }
         .chip-filtro:hover { background: #173742; color: white; border-color: #173742; }
         .chip-filtro:hover .chip-close { color: #ffc107; }
         .chip-filtro i:first-child { color: #e67e22; font-size: 11px; }
@@ -562,183 +359,37 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
         .chip-close { font-size: 10px; color: #7f8c8d; transition: color 0.25s ease; margin-left: 2px; }
 
         /* ===== LISTA PQRS ===== */
-        .pqrs-lista {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        }
-
-        .pqrs-item {
-            background: white;
-            border-radius: 10px;
-            padding: 12px 16px;
-            border-left: 4px solid #f39c12;
-            text-decoration: none;
-            color: #2c3e50;
-            transition: all 0.25s ease;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            flex-wrap: wrap;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.04);
-            border: 1px solid #f0f0f0;
-        }
-        .pqrs-item:hover {
-            transform: translateX(4px);
-            box-shadow: 0 3px 12px rgba(0,0,0,0.08);
-            background: #f8f9fa;
-        }
+        .pqrs-lista { display: flex; flex-direction: column; gap: 10px; }
+        .pqrs-item { background: white; border-radius: 10px; padding: 12px 16px; border-left: 4px solid #f39c12; text-decoration: none; color: #2c3e50; transition: all 0.25s ease; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; box-shadow: 0 1px 4px rgba(0,0,0,0.04); border: 1px solid #f0f0f0; }
+        .pqrs-item:hover { transform: translateX(4px); box-shadow: 0 3px 12px rgba(0,0,0,0.08); background: #f8f9fa; }
         .pqrs-item.estado-abierto { border-left-color: #f39c12; }
         .pqrs-item.estado-en-proceso { border-left-color: #3498db; }
 
         .pqrs-info { flex: 1; min-width: 220px; }
-        .pqrs-header {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-bottom: 4px;
-            flex-wrap: wrap;
-        }
-        .pqrs-codigo {
-            font-size: 11px;
-            color: #173742;
-            font-weight: 700;
-            background: #e8f0fe;
-            padding: 2px 8px;
-            border-radius: 8px;
-        }
-        .pqrs-asunto {
-            font-size: 13.5px;
-            font-weight: 600;
-            color: #12232b;
-        }
-        .pqrs-meta {
-            display: flex;
-            gap: 10px;
-            font-size: 11px;
-            color: #7f8c8d;
-            flex-wrap: wrap;
-            align-items: center;
-        }
+        .pqrs-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+        .pqrs-codigo { font-size: 11px; color: #173742; font-weight: 700; background: #e8f0fe; padding: 2px 8px; border-radius: 8px; }
+        .pqrs-asunto { font-size: 13.5px; font-weight: 600; color: #12232b; }
+        .pqrs-meta { display: flex; gap: 10px; font-size: 11px; color: #7f8c8d; flex-wrap: wrap; align-items: center; }
         .pqrs-meta i { margin-right: 3px; color: #173742; font-size: 10px; }
-        .cliente-info {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            background: #e8f0fe;
-            padding: 2px 8px;
-            border-radius: 10px;
-            font-size: 10.5px;
-            color: #173742;
-            font-weight: 600;
-        }
-        .rol-badge {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            padding: 2px 8px;
-            border-radius: 10px;
-            font-size: 10px;
-            font-weight: 600;
-        }
+        .cliente-info { display: flex; align-items: center; gap: 4px; background: #e8f0fe; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; color: #173742; font-weight: 600; }
+        .placa-info { display: flex; align-items: center; gap: 4px; background: #e8f4f8; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; color: #1a5276; font-weight: 600; }
+        .rol-badge { display: flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; }
         .rol-principal { background: #fef9e7; color: #7f6000; }
         .rol-colaborador { background: #f0f2f5; color: #445960; }
-        .pqrs-ultimo-mensaje {
-            font-size: 11.5px;
-            color: #7f8c8d;
-            margin-top: 4px;
-            font-style: italic;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            max-width: 100%;
-        }
+        .pqrs-ultimo-mensaje { font-size: 11.5px; color: #7f8c8d; margin-top: 4px; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 
-        .pqrs-estado {
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-            gap: 6px;
-        }
-
-        .badge-estado {
-            padding: 4px 11px;
-            border-radius: 16px;
-            font-size: 10.5px;
-            font-weight: 600;
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            white-space: nowrap;
-        }
+        .pqrs-estado { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+        .badge-estado { padding: 4px 11px; border-radius: 16px; font-size: 10.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
         .estado-abierto { background: #fef9e7; color: #7f6000; border: 1px solid #f39c12; }
         .estado-proceso { background: #d6eaf8; color: #1a5276; border: 1px solid #3498db; }
-
-        .badge-mensajes {
-            background: #e74c3c;
-            color: white;
-            padding: 3px 9px;
-            border-radius: 16px;
-            font-size: 10px;
-            font-weight: 700;
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            animation: pulse 2s infinite;
-        }
-        .badge-total-mensajes {
-            background: #ecf0f1;
-            color: #2c3e50;
-            padding: 3px 9px;
-            border-radius: 16px;
-            font-size: 10px;
-            font-weight: 600;
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-        }
+        .badge-mensajes { background: #e74c3c; color: white; padding: 3px 9px; border-radius: 16px; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; animation: pulse 2s infinite; }
+        .badge-total-mensajes { background: #ecf0f1; color: #2c3e50; padding: 3px 9px; border-radius: 16px; font-size: 10px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 
         /* ===== PAGINACIÓN ===== */
-        .paginacion {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 6px;
-            flex-wrap: wrap;
-            margin-top: 25px;
-            padding-top: 20px;
-            border-top: 1px solid #f0f0f0;
-        }
-        .pag-btn {
-            min-width: 38px;
-            height: 38px;
-            padding: 0 10px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: white;
-            border: 1.5px solid #e0e0e0;
-            border-radius: 8px;
-            color: #2c3e50;
-            font-size: 13px;
-            font-weight: 600;
-            text-decoration: none;
-            transition: all 0.25s ease;
-            cursor: pointer;
-        }
-        .pag-btn:hover:not(.disabled):not(.activa) {
-            background: #f8f9fa;
-            border-color: #173742;
-            color: #173742;
-            transform: translateY(-2px);
-        }
-        .pag-btn.activa {
-            background: linear-gradient(135deg, #173742, #1a4a55);
-            border-color: #173742;
-            color: white;
-            cursor: default;
-        }
+        .paginacion { display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 25px; padding-top: 20px; border-top: 1px solid #f0f0f0; }
+        .pag-btn { min-width: 38px; height: 38px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; background: white; border: 1.5px solid #e0e0e0; border-radius: 8px; color: #2c3e50; font-size: 13px; font-weight: 600; text-decoration: none; transition: all 0.25s ease; cursor: pointer; }
+        .pag-btn:hover:not(.disabled):not(.activa) { background: #f8f9fa; border-color: #173742; color: #173742; transform: translateY(-2px); }
+        .pag-btn.activa { background: linear-gradient(135deg, #173742, #1a4a55); border-color: #173742; color: white; cursor: default; }
         .pag-btn.disabled { opacity: 0.35; cursor: not-allowed; background: #f8f9fa; color: #b0b0b0; }
         .pag-btn.pag-nav { background: #f8f9fa; color: #445960; }
         .pag-btn.pag-nav:hover:not(.disabled) { background: #173742; color: white; border-color: #173742; }
@@ -746,46 +397,21 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
         .pag-info { margin-left: 12px; font-size: 12.5px; color: #7f8c8d; }
         .pag-info strong { color: #173742; }
 
-        /* ===== BADGE DE FECHA LÍMITE ===== */
-        .badge-fecha {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            padding: 2px 8px;
-            border-radius: 10px;
-            font-size: 10px;
-            font-weight: 600;
-            white-space: nowrap;
-        }
+        /* ===== BADGE FECHA ===== */
+        .badge-fecha { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; white-space: nowrap; }
         .badge-fecha.fecha-ok { background: #eafaf1; color: #196f3d; border: 1px solid #27ae60; }
         .badge-fecha.fecha-proxima { background: #fef9e7; color: #7f6000; border: 1px solid #f39c12; }
         .badge-fecha.fecha-hoy { background: #fadbd8; color: #922b21; border: 1px solid #e74c3c; animation: pulse 2s infinite; }
         .badge-fecha.fecha-vencida { background: #f5b7b1; color: #7b241c; border: 1px solid #c0392b; }
 
-        @keyframes pulse {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.05); }
-        }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
 
         /* ===== EMPTY STATE ===== */
-        .empty-state {
-            text-align: center;
-            padding: 60px 20px;
-            color: #7f8c8d;
-        }
-        .empty-state i {
-            font-size: 60px;
-            color: #d3d3d3;
-            margin-bottom: 15px;
-            display: block;
-        }
-        .empty-state h3 {
-            color: #2c3e50;
-            margin-bottom: 8px;
-            font-size: 18px;
-        }
+        .empty-state { text-align: center; padding: 60px 20px; color: #7f8c8d; }
+        .empty-state i { font-size: 60px; color: #d3d3d3; margin-bottom: 15px; display: block; }
+        .empty-state h3 { color: #2c3e50; margin-bottom: 8px; font-size: 18px; }
 
-        /* ===== RESPONSIVE ===== */
+        @media (max-width: 992px) { .dashboard-cards { grid-template-columns: repeat(2, 1fr); } }
         @media (max-width: 768px) {
             .header .container { flex-direction: column; gap: 15px; text-align: center; }
             .bienvenida { flex-direction: column; text-align: center; }
@@ -799,10 +425,10 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
             .pag-btn { min-width: 34px; height: 34px; font-size: 12px; padding: 0 8px; }
             .pag-info { width: 100%; text-align: center; margin-left: 0; margin-top: 10px; }
         }
+        @media (max-width: 480px) { .dashboard-cards { grid-template-columns: 1fr; } }
     </style>
 </head>
 <body>
-    <!-- ===== HEADER ===== -->
     <header class="header">
         <div class="container">
             <div class="logo">
@@ -816,31 +442,24 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
     </header>
 
     <div class="container">
-
-        <!-- ===== BIENVENIDA ===== -->
+        <!-- BIENVENIDA -->
         <div class="bienvenida">
-            <div class="icono-user">
-                <i class="fas fa-user-tie"></i>
-            </div>
+            <div class="icono-user"><i class="fas fa-user-tie"></i></div>
             <div>
                 <h2>Hola, <?php echo htmlspecialchars($nombre_usuario); ?> 👋</h2>
                 <p>Panel de gestión de PQRS asignadas a ti</p>
             </div>
         </div>
 
-        <!-- ===== MENSAJES FLASH ===== -->
+        <!-- MENSAJES -->
         <?php if ($mensaje): ?>
-            <div class="mensaje-exito" id="mensajeExito">
-                <i class="fas fa-check-circle"></i> <?php echo htmlspecialchars($mensaje); ?>
-            </div>
+            <div class="mensaje-exito" id="mensajeExito"><i class="fas fa-check-circle"></i> <?php echo htmlspecialchars($mensaje); ?></div>
         <?php endif; ?>
         <?php if ($error): ?>
-            <div class="mensaje-error">
-                <i class="fas fa-exclamation-circle"></i> <?php echo htmlspecialchars($error); ?>
-            </div>
+            <div class="mensaje-error"><i class="fas fa-exclamation-circle"></i> <?php echo htmlspecialchars($error); ?></div>
         <?php endif; ?>
 
-        <!-- ===== DASHBOARD ===== -->
+        <!-- DASHBOARD -->
         <div class="dashboard-cards">
             <a href="?" class="card-dashboard total">
                 <i class="fas fa-clipboard-list"></i>
@@ -864,7 +483,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
             </a>
         </div>
 
-        <!-- ===== LISTA ===== -->
+        <!-- LISTA -->
         <div class="card">
             <h2>
                 <i class="fas fa-list"></i>
@@ -877,28 +496,24 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                 </span>
             </h2>
 
-            <!-- ===== FILTROS ===== -->
+            <!-- FILTROS -->
             <div class="filtros-container">
                 <form method="GET" action="" id="formFiltros">
 
-                    <!-- 🔍 Buscador por código -->
+                    <!-- Buscador por código -->
                     <div class="filtros-fila" style="margin-bottom: 15px;">
                         <div class="filtro-grupo" style="flex: 100%;">
                             <label><i class="fas fa-hashtag"></i> Buscar por código PQRSF</label>
-                            <input type="text" 
-                                   name="buscar_codigo" 
-                                   value="<?php echo htmlspecialchars($filtro_buscar_codigo); ?>" 
-                                   placeholder="Ej: Q-20260923-1"
-                                   autocomplete="off">
+                            <input type="text" name="buscar_codigo" value="<?php echo htmlspecialchars($filtro_buscar_codigo); ?>" placeholder="Ej: Q-20260923-1" autocomplete="off">
                         </div>
                     </div>
 
+                    <!-- Fila 1: Búsqueda general, Estado, Tipo -->
                     <div class="filtros-fila">
                         <div class="filtro-grupo">
                             <label><i class="fas fa-search"></i> Buscar</label>
                             <input type="text" name="q" value="<?php echo htmlspecialchars($filtro_busqueda); ?>" placeholder="Código, asunto, cliente...">
                         </div>
-
                         <div class="filtro-grupo">
                             <label><i class="fas fa-tag"></i> Estado</label>
                             <select name="estado">
@@ -907,7 +522,6 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                                 <option value="en_proceso" <?php echo $filtro_estado == 'en_proceso' ? 'selected' : ''; ?>>En Proceso</option>
                             </select>
                         </div>
-
                         <div class="filtro-grupo">
                             <label><i class="fas fa-list"></i> Tipo</label>
                             <select name="tipo">
@@ -921,7 +535,14 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                         </div>
                     </div>
 
+                    <!-- Fila 2: Placa, Período, Fechas -->
                     <div class="filtros-fila">
+                        <!-- 🆕 FILTRO POR PLACA -->
+                        <div class="filtro-grupo">
+                            <label><i class="fas fa-car"></i> Placa del Vehículo</label>
+                            <input type="text" name="placa" value="<?php echo htmlspecialchars($filtro_placa); ?>" placeholder="Ej: ABC123" autocomplete="off" style="text-transform: uppercase;">
+                        </div>
+
                         <div class="filtro-grupo">
                             <label><i class="fas fa-calendar-alt"></i> Período</label>
                             <select name="fecha" id="selectFecha">
@@ -945,20 +566,17 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                         </div>
                     </div>
 
+                    <!-- Acciones -->
                     <div class="filtros-acciones">
-                        <button type="submit" class="btn-filtrar">
-                            <i class="fas fa-filter"></i> Aplicar filtros
-                        </button>
+                        <button type="submit" class="btn-filtrar"><i class="fas fa-filter"></i> Aplicar filtros</button>
                         <?php if ($hay_filtros_activos): ?>
-                            <a href="index.php" class="btn-limpiar">
-                                <i class="fas fa-times"></i> Limpiar filtros
-                            </a>
+                            <a href="index.php" class="btn-limpiar"><i class="fas fa-times"></i> Limpiar filtros</a>
                         <?php endif; ?>
                     </div>
                 </form>
             </div>
 
-            <!-- ===== CHIPS ===== -->
+            <!-- CHIPS DE FILTROS ACTIVOS -->
             <?php 
             $chips_activos = [];
 
@@ -967,6 +585,15 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                     'icono' => 'fa-hashtag',
                     'label' => 'Código: "' . $filtro_buscar_codigo . '"',
                     'url'   => '?' . http_build_query(array_diff_key($_GET, ['buscar_codigo' => '', 'pagina' => '']))
+                ];
+            }
+
+            // 🆕 Chip de Placa
+            if (!empty($filtro_placa)) {
+                $chips_activos[] = [
+                    'icono' => 'fa-car',
+                    'label' => 'Placa: ' . $filtro_placa,
+                    'url'   => '?' . http_build_query(array_diff_key($_GET, ['placa' => '', 'pagina' => '']))
                 ];
             }
 
@@ -1020,24 +647,12 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                 </div>
             <?php endif; ?>
 
-            <!-- ===== LISTA ===== -->
+            <!-- LISTA DE PQRS -->
             <?php if (empty($pqrs_lista)): ?>
                 <div class="empty-state">
                     <i class="fas fa-inbox"></i>
-                    <h3>
-                        <?php if ($hay_filtros_activos): ?>
-                            No hay PQRS con estos filtros
-                        <?php else: ?>
-                            No tienes PQRS activas
-                        <?php endif; ?>
-                    </h3>
-                    <p>
-                        <?php if ($hay_filtros_activos): ?>
-                            Prueba a quitar algún filtro.
-                        <?php else: ?>
-                            Cuando te asignen una PQRS activa aparecerá aquí.
-                        <?php endif; ?>
-                    </p>
+                    <h3><?php echo $hay_filtros_activos ? 'No hay PQRS con estos filtros' : 'No tienes PQRS activas'; ?></h3>
+                    <p><?php echo $hay_filtros_activos ? 'Prueba a quitar algún filtro.' : 'Cuando te asignen una PQRS activa aparecerá aquí.'; ?></p>
                 </div>
             <?php else: ?>
                 <div class="pqrs-lista">
@@ -1047,8 +662,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                         $tiene_nuevos = $pqrs['mensajes_nuevos'] > 0;
                         $soy_principal = ($pqrs['gestor_principal_id'] == $usuario_id);
                     ?>
-                        <a href="ver.php?id=<?php echo $pqrs['id']; ?>" 
-                           class="pqrs-item estado-<?php echo $estado_clase; ?> <?php echo $tiene_nuevos ? 'tiene-nuevos' : ''; ?>">
+                        <a href="ver.php?id=<?php echo $pqrs['id']; ?>" class="pqrs-item estado-<?php echo $estado_clase; ?> <?php echo $tiene_nuevos ? 'tiene-nuevos' : ''; ?>">
                             <div class="pqrs-info">
                                 <div class="pqrs-header">
                                     <span class="pqrs-codigo"><?php echo htmlspecialchars($pqrs['codigo']); ?></span>
@@ -1058,28 +672,24 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                                     ?>
                                     <?php if ($info_limite): ?>
                                         <span class="badge-fecha <?php echo $info_limite['clase']; ?>">
-                                            <i class="fas fa-clock"></i>
-                                            <?php echo $info_limite['texto']; ?>
+                                            <i class="fas fa-clock"></i> <?php echo $info_limite['texto']; ?>
                                         </span>
                                     <?php endif; ?>
                                 </div>
                                 <div class="pqrs-meta">
-                                    <span class="cliente-info">
-                                        <i class="fas fa-user"></i>
-                                        <?php echo htmlspecialchars($pqrs['nombre_completo']); ?>
-                                    </span>
+                                    <span class="cliente-info"><i class="fas fa-user"></i> <?php echo htmlspecialchars($pqrs['nombre_completo']); ?></span>
+
+                                    <?php if (!empty($pqrs['placa'])): ?>
+                                        <!-- 🆕 Mostrar placa si tiene -->
+                                        <span class="placa-info"><i class="fas fa-car"></i> <?php echo htmlspecialchars($pqrs['placa']); ?></span>
+                                    <?php endif; ?>
+
                                     <span class="rol-badge <?php echo $soy_principal ? 'rol-principal' : 'rol-colaborador'; ?>">
                                         <i class="fas fa-<?php echo $soy_principal ? 'star' : 'user-friends'; ?>"></i>
                                         <?php echo $soy_principal ? 'Principal' : 'Colaborador'; ?>
                                     </span>
-                                    <span>
-                                        <i class="fas fa-tag"></i>
-                                        <?php echo $tipos_solicitud[$pqrs['tipo_solicitud']] ?? $pqrs['tipo_solicitud']; ?>
-                                    </span>
-                                    <span>
-                                        <i class="fas fa-calendar"></i>
-                                        <?php echo date('d/m/Y', strtotime($pqrs['marca_temporal'] ?? $pqrs['creado_el'])); ?>
-                                    </span>
+                                    <span><i class="fas fa-tag"></i> <?php echo $tipos_solicitud[$pqrs['tipo_solicitud']] ?? $pqrs['tipo_solicitud']; ?></span>
+                                    <span><i class="fas fa-calendar"></i> <?php echo date('d/m/Y', strtotime($pqrs['marca_temporal'] ?? $pqrs['creado_el'])); ?></span>
                                 </div>
                                 <?php if (!empty($pqrs['ultimo_mensaje'])): ?>
                                     <div class="pqrs-ultimo-mensaje">
@@ -1091,46 +701,32 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                             </div>
                             <div class="pqrs-estado">
                                 <span class="badge-estado <?php echo $estado_info['clase']; ?>">
-                                    <i class="fas <?php echo $estado_info['icono']; ?>"></i>
-                                    <?php echo $estado_info['texto']; ?>
+                                    <i class="fas <?php echo $estado_info['icono']; ?>"></i> <?php echo $estado_info['texto']; ?>
                                 </span>
-                                
                                 <?php if ($tiene_nuevos): ?>
-                                    <span class="badge-mensajes">
-                                        <i class="fas fa-bell"></i>
-                                        <?php echo $pqrs['mensajes_nuevos']; ?> nuevo<?php echo $pqrs['mensajes_nuevos'] > 1 ? 's' : ''; ?>
-                                    </span>
+                                    <span class="badge-mensajes"><i class="fas fa-bell"></i> <?php echo $pqrs['mensajes_nuevos']; ?> nuevo<?php echo $pqrs['mensajes_nuevos'] > 1 ? 's' : ''; ?></span>
                                 <?php elseif ($pqrs['total_mensajes'] > 0): ?>
-                                    <span class="badge-total-mensajes">
-                                        <i class="fas fa-comment"></i>
-                                        <?php echo $pqrs['total_mensajes']; ?>
-                                    </span>
+                                    <span class="badge-total-mensajes"><i class="fas fa-comment"></i> <?php echo $pqrs['total_mensajes']; ?></span>
                                 <?php endif; ?>
                             </div>
                         </a>
                     <?php endforeach; ?>
                 </div>
 
-                <!-- ===== PAGINACIÓN ===== -->
+                <!-- PAGINACIÓN -->
                 <?php if ($total_paginas > 1): ?>
                     <div class="paginacion">
                         <?php if ($pagina_actual > 1): ?>
-                            <a href="<?php echo url_con_pagina(1); ?>" class="pag-btn pag-nav" title="Primera">
-                                <i class="fas fa-angle-double-left"></i>
-                            </a>
-                            <a href="<?php echo url_con_pagina($pagina_actual - 1); ?>" class="pag-btn pag-nav" title="Anterior">
-                                <i class="fas fa-angle-left"></i>
-                            </a>
+                            <a href="<?php echo url_con_pagina(1); ?>" class="pag-btn pag-nav" title="Primera"><i class="fas fa-angle-double-left"></i></a>
+                            <a href="<?php echo url_con_pagina($pagina_actual - 1); ?>" class="pag-btn pag-nav" title="Anterior"><i class="fas fa-angle-left"></i></a>
                         <?php else: ?>
                             <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-double-left"></i></span>
                             <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-left"></i></span>
                         <?php endif; ?>
-
                         <?php
                         $rango = 2;
                         $inicio = max(1, $pagina_actual - $rango);
                         $fin = min($total_paginas, $pagina_actual + $rango);
-
                         if ($inicio > 1) {
                             echo '<a href="' . url_con_pagina(1) . '" class="pag-btn">1</a>';
                             if ($inicio > 2) echo '<span class="pag-ellipsis">...</span>';
@@ -1144,22 +740,14 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                             echo '<a href="' . url_con_pagina($total_paginas) . '" class="pag-btn">' . $total_paginas . '</a>';
                         }
                         ?>
-
                         <?php if ($pagina_actual < $total_paginas): ?>
-                            <a href="<?php echo url_con_pagina($pagina_actual + 1); ?>" class="pag-btn pag-nav" title="Siguiente">
-                                <i class="fas fa-angle-right"></i>
-                            </a>
-                            <a href="<?php echo url_con_pagina($total_paginas); ?>" class="pag-btn pag-nav" title="Última">
-                                <i class="fas fa-angle-double-right"></i>
-                            </a>
+                            <a href="<?php echo url_con_pagina($pagina_actual + 1); ?>" class="pag-btn pag-nav" title="Siguiente"><i class="fas fa-angle-right"></i></a>
+                            <a href="<?php echo url_con_pagina($total_paginas); ?>" class="pag-btn pag-nav" title="Última"><i class="fas fa-angle-double-right"></i></a>
                         <?php else: ?>
                             <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-right"></i></span>
                             <span class="pag-btn pag-nav disabled"><i class="fas fa-angle-double-right"></i></span>
                         <?php endif; ?>
-
-                        <div class="pag-info">
-                            Página <strong><?php echo $pagina_actual; ?></strong> de <strong><?php echo $total_paginas; ?></strong>
-                        </div>
+                        <div class="pag-info">Página <strong><?php echo $pagina_actual; ?></strong> de <strong><?php echo $total_paginas; ?></strong></div>
                     </div>
                 <?php endif; ?>
             <?php endif; ?>
@@ -1168,7 +756,6 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-
             const mensajeExito = document.getElementById('mensajeExito');
             if (mensajeExito) {
                 setTimeout(() => {
@@ -1181,7 +768,6 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
             const selectFecha = document.getElementById('selectFecha');
             const rangoFechas = document.getElementById('rangoFechas');
             const rangoFechasHasta = document.getElementById('rangoFechasHasta');
-
             if (selectFecha) {
                 selectFecha.addEventListener('change', function () {
                     const esPersonalizado = this.value === 'personalizado';
@@ -1193,7 +779,6 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
             if (window.location.search.includes('pagina=')) {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             }
-
         });
     </script>
 </body>
