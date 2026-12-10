@@ -21,7 +21,6 @@ if ($rol_usuario === 1) {
     // Admin: acceso total ✅
 
 } elseif ($rol_usuario === 2) {
-    // Supervisor: verificar que tenga permiso de PQRS
     $stmt = $pdo->prepare("
         SELECT COUNT(*) AS tiene_permiso
         FROM permisos_usuarios pu
@@ -48,7 +47,7 @@ if ($rol_usuario === 1) {
 $usuario = obtenerUsuario();
 $nombre_usuario = $usuario['nombre_completo'];
 
-// 🔑 Aplicar vencimientos pendientes (una sola vez al cargar)
+// 🔑 Aplicar vencimientos pendientes
 aplicarVencimientosPendientes($pdo);
 
 // ============================================
@@ -109,31 +108,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $filtro_estado        = $_GET['estado']        ?? '';
 $filtro_tipo          = $_GET['tipo']          ?? '';
 $filtro_gestor        = $_GET['gestor']        ?? '';
+$filtro_sede          = $_GET['sede']          ?? ''; // 🆕
 $filtro_fecha         = $_GET['fecha']         ?? 'todos';
 $filtro_fecha_desde   = $_GET['fecha_desde']   ?? '';
 $filtro_fecha_hasta   = $_GET['fecha_hasta']   ?? '';
 $filtro_buscar_codigo = trim($_GET['buscar_codigo'] ?? '');
-$filtro_placa         = trim($_GET['placa'] ?? ''); // 🆕 Filtro por placa
+$filtro_placa         = trim($_GET['placa'] ?? '');
 
 $where = [];
 $params = [];
 
-// 🔒 SIEMPRE excluir las cerradas (se ven solo en históricos)
+// 🔒 SIEMPRE excluir las cerradas
 $where[] = "p.estado != 'cerrado'";
 
-// 🔍 Filtro por código PQRSF (case-insensitive)
+// 🔍 Filtro por código PQRSF
 if (!empty($filtro_buscar_codigo)) {
     $where[] = "LOWER(p.codigo) LIKE LOWER(?)";
     $params[] = '%' . $filtro_buscar_codigo . '%';
 }
 
-// 🆕 Filtro por placa (búsqueda parcial)
+// 🆕 Filtro por placa
 if (!empty($filtro_placa)) {
     $where[] = "p.placa LIKE ?";
     $params[] = '%' . $filtro_placa . '%';
 }
 
-// Filtro por estado (excluyendo cerrado)
+// 🆕 Filtro por sede
+if (!empty($filtro_sede)) {
+    $where[] = "p.ciudad_concesionario = ?";
+    $params[] = $filtro_sede;
+}
+
+// Filtro por estado
 if (!empty($filtro_estado) && array_key_exists($filtro_estado, $estados) && $filtro_estado !== 'cerrado') {
     $where[] = "p.estado = ?";
     $params[] = $filtro_estado;
@@ -208,6 +214,15 @@ $stmt = $pdo->query("
       AND p.estado != 'cerrado'
 ");
 $sin_gestor_total = $stmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0;
+
+// 🆕 OBTENER SEDES ÚNICAS
+$stmt_sedes = $pdo->query("
+    SELECT DISTINCT ciudad_concesionario 
+    FROM pqrs 
+    WHERE ciudad_concesionario IS NOT NULL AND ciudad_concesionario != ''
+    ORDER BY ciudad_concesionario ASC
+");
+$sedes_filtro = $stmt_sedes->fetchAll(PDO::FETCH_COLUMN);
 
 // ============================================
 // PAGINACIÓN
@@ -303,11 +318,12 @@ if (isset($_SESSION['error'])) {
     unset($_SESSION['error']);
 }
 
-// ¿Hay filtros activos?
+// ¿Hay filtros activos? (incluye sede)
 $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty($filtro_gestor) 
+                      || !empty($filtro_sede) // 🆕
                       || ($filtro_fecha !== 'todos' && !empty($filtro_fecha))
                       || !empty($filtro_buscar_codigo)
-                      || !empty($filtro_placa); // 🆕
+                      || !empty($filtro_placa);
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -405,6 +421,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
         .cliente-info { display: flex; align-items: center; gap: 4px; background: #e8f0fe; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; color: #173742; font-weight: 600; }
         .gestor-info { display: flex; align-items: center; gap: 4px; background: #fef9e7; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; color: #7f6000; font-weight: 600; }
         .placa-info { display: flex; align-items: center; gap: 4px; background: #e8f4f8; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; color: #1a5276; font-weight: 600; }
+        .sede-info { display: flex; align-items: center; gap: 4px; background: #f5eef8; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; color: #6c3483; font-weight: 600; }
         .pqrs-ultimo-mensaje { font-size: 11.5px; color: #7f8c8d; margin-top: 4px; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 
         .pqrs-estado { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
@@ -476,15 +493,9 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                 <small style="color: #8aa8b8;">| PQRSF</small>
             </div>
             <div class="user-info">
-                <a href="estadisticas.php" class="btn-estadisticas">
-                    <i class="fas fa-chart-line"></i> Estadísticas
-                </a>
-                <a href="gestores.php" class="btn-gestores">
-                    <i class="fas fa-users-cog"></i> Gestionar Gestores
-                </a>
-                <a href="../index.php" class="btn-volver">
-                    <i class="fas fa-arrow-left"></i> Volver al Panel
-                </a>
+                <a href="estadisticas.php" class="btn-estadisticas"><i class="fas fa-chart-line"></i> Estadísticas</a>
+                <a href="gestores.php" class="btn-gestores"><i class="fas fa-users-cog"></i> Gestionar Gestores</a>
+                <a href="../index.php" class="btn-volver"><i class="fas fa-arrow-left"></i> Volver al Panel</a>
             </div>
         </div>
     </header>
@@ -514,34 +525,14 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
 
         <!-- DASHBOARD CARDS -->
         <div class="dashboard-cards">
-            <a href="?" class="card-dashboard total">
-                <i class="fas fa-clipboard-list"></i>
-                <div class="numero"><?php echo $total_pqrs; ?></div>
-                <div class="label">Total Activas</div>
-            </a>
-            <a href="?estado=abierto" class="card-dashboard abierto">
-                <i class="fas fa-folder-open"></i>
-                <div class="numero"><?php echo $abiertos; ?></div>
-                <div class="label">Abiertos</div>
-            </a>
-            <a href="?estado=en_proceso" class="card-dashboard proceso">
-                <i class="fas fa-spinner"></i>
-                <div class="numero"><?php echo $en_proceso; ?></div>
-                <div class="label">En Proceso</div>
-            </a>
-            <a href="?estado=analisis_servicio_cliente" class="card-dashboard analisis">
-                <i class="fas fa-search"></i>
-                <div class="numero"><?php echo $analisis; ?></div>
-                <div class="label">Análisis Serv. Cliente</div>
-            </a>
-            <a href="historicos.php" class="card-dashboard cerrado">
-                <i class="fas fa-archive"></i>
-                <div class="numero"><?php echo $cerrados; ?></div>
-                <div class="label">Ver Históricos</div>
-            </a>
+            <a href="?" class="card-dashboard total"><i class="fas fa-clipboard-list"></i><div class="numero"><?php echo $total_pqrs; ?></div><div class="label">Total Activas</div></a>
+            <a href="?estado=abierto" class="card-dashboard abierto"><i class="fas fa-folder-open"></i><div class="numero"><?php echo $abiertos; ?></div><div class="label">Abiertos</div></a>
+            <a href="?estado=en_proceso" class="card-dashboard proceso"><i class="fas fa-spinner"></i><div class="numero"><?php echo $en_proceso; ?></div><div class="label">En Proceso</div></a>
+            <a href="?estado=analisis_servicio_cliente" class="card-dashboard analisis"><i class="fas fa-search"></i><div class="numero"><?php echo $analisis; ?></div><div class="label">Análisis Serv. Cliente</div></a>
+            <a href="historicos.php" class="card-dashboard cerrado"><i class="fas fa-archive"></i><div class="numero"><?php echo $cerrados; ?></div><div class="label">Ver Históricos</div></a>
         </div>
 
-        <!-- LISTA DE PQRS -->
+        <!-- LISTA -->
         <div class="card">
             <h2>
                 <i class="fas fa-list"></i>
@@ -558,7 +549,6 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
             <div class="filtros-container">
                 <form method="GET" action="" id="formFiltros">
 
-                    <!-- Buscador por código -->
                     <div class="filtros-fila" style="margin-bottom: 15px;">
                         <div class="filtro-grupo" style="flex: 100%;">
                             <label><i class="fas fa-search"></i> Buscar por código PQRSF</label>
@@ -566,7 +556,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                         </div>
                     </div>
 
-                    <!-- Fila 1: Estado / Tipo / Gestor -->
+                    <!-- Fila 1: Estado / Tipo / Gestor / Sede -->
                     <div class="filtros-fila">
                         <div class="filtro-grupo">
                             <label><i class="fas fa-tag"></i> Estado</label>
@@ -603,11 +593,22 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                                 <?php endforeach; ?>
                             </select>
                         </div>
+                        <!-- 🆕 FILTRO POR SEDE -->
+                        <div class="filtro-grupo">
+                            <label><i class="fas fa-map-marker-alt"></i> Sede</label>
+                            <select name="sede">
+                                <option value="">Todas las sedes</option>
+                                <?php foreach ($sedes_filtro as $s): ?>
+                                    <option value="<?php echo htmlspecialchars($s); ?>" <?php echo $filtro_sede == $s ? 'selected' : ''; ?>>
+                                        <?php echo htmlspecialchars($s); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
                     </div>
 
                     <!-- Fila 2: Placa + Fechas -->
                     <div class="filtros-fila">
-                        <!-- 🆕 FILTRO POR PLACA -->
                         <div class="filtro-grupo">
                             <label><i class="fas fa-car"></i> Placa del Vehículo</label>
                             <input type="text" name="placa" value="<?php echo htmlspecialchars($filtro_placa); ?>" placeholder="Ej: ABC123" autocomplete="off" style="text-transform: uppercase;">
@@ -629,21 +630,18 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                             <label><i class="fas fa-calendar-day"></i> Desde</label>
                             <input type="date" name="fecha_desde" value="<?php echo htmlspecialchars($filtro_fecha_desde); ?>">
                         </div>
-
                         <div class="filtro-grupo rango-fechas" id="rangoFechasHasta" style="<?php echo $filtro_fecha === 'personalizado' ? '' : 'display: none;'; ?>">
                             <label><i class="fas fa-calendar-day"></i> Hasta</label>
                             <input type="date" name="fecha_hasta" value="<?php echo htmlspecialchars($filtro_fecha_hasta); ?>">
                         </div>
                     </div>
 
-                    <!-- Fila 3: Botones -->
                     <div class="filtros-acciones">
                         <button type="submit" class="btn-filtrar"><i class="fas fa-filter"></i> Aplicar filtros</button>
                         <?php if ($hay_filtros_activos): ?>
                             <a href="index.php" class="btn-limpiar"><i class="fas fa-times"></i> Limpiar filtros</a>
                         <?php endif; ?>
                     </div>
-
                 </form>
             </div>
 
@@ -652,38 +650,21 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
             $chips_activos = [];
 
             if (!empty($filtro_buscar_codigo)) {
-                $chips_activos[] = [
-                    'icono' => 'fa-search',
-                    'label' => 'Código: "' . $filtro_buscar_codigo . '"',
-                    'url'   => '?' . http_build_query(array_diff_key($_GET, ['buscar_codigo' => '', 'pagina' => '']))
-                ];
+                $chips_activos[] = ['icono' => 'fa-search','label' => 'Código: "' . $filtro_buscar_codigo . '"','url'   => '?' . http_build_query(array_diff_key($_GET, ['buscar_codigo' => '', 'pagina' => '']))];
             }
-
-            // 🆕 Chip de Placa
             if (!empty($filtro_placa)) {
-                $chips_activos[] = [
-                    'icono' => 'fa-car',
-                    'label' => 'Placa: ' . $filtro_placa,
-                    'url'   => '?' . http_build_query(array_diff_key($_GET, ['placa' => '', 'pagina' => '']))
-                ];
+                $chips_activos[] = ['icono' => 'fa-car','label' => 'Placa: ' . $filtro_placa,'url'   => '?' . http_build_query(array_diff_key($_GET, ['placa' => '', 'pagina' => '']))];
             }
-
+            // 🆕 Chip de Sede
+            if (!empty($filtro_sede)) {
+                $chips_activos[] = ['icono' => 'fa-map-marker-alt','label' => 'Sede: ' . $filtro_sede,'url'   => '?' . http_build_query(array_diff_key($_GET, ['sede' => '', 'pagina' => '']))];
+            }
             if (!empty($filtro_estado) && isset($estados[$filtro_estado])) {
-                $chips_activos[] = [
-                    'icono' => $estados[$filtro_estado]['icono'],
-                    'label' => 'Estado: ' . $estados[$filtro_estado]['texto'],
-                    'url'   => '?' . http_build_query(array_diff_key($_GET, ['estado' => '', 'pagina' => '']))
-                ];
+                $chips_activos[] = ['icono' => $estados[$filtro_estado]['icono'],'label' => 'Estado: ' . $estados[$filtro_estado]['texto'],'url'   => '?' . http_build_query(array_diff_key($_GET, ['estado' => '', 'pagina' => '']))];
             }
-
             if (!empty($filtro_tipo) && isset($tipos_solicitud[$filtro_tipo])) {
-                $chips_activos[] = [
-                    'icono' => 'fa-tag',
-                    'label' => 'Tipo: ' . $tipos_solicitud[$filtro_tipo],
-                    'url'   => '?' . http_build_query(array_diff_key($_GET, ['tipo' => '', 'pagina' => '']))
-                ];
+                $chips_activos[] = ['icono' => 'fa-tag','label' => 'Tipo: ' . $tipos_solicitud[$filtro_tipo],'url'   => '?' . http_build_query(array_diff_key($_GET, ['tipo' => '', 'pagina' => '']))];
             }
-
             if (!empty($filtro_gestor)) {
                 $nombre_g = 'Sin asignar';
                 if (is_numeric($filtro_gestor)) {
@@ -691,26 +672,11 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                         if ($g['id'] == $filtro_gestor) { $nombre_g = $g['nombre_completo']; break; }
                     }
                 }
-                $chips_activos[] = [
-                    'icono' => 'fa-user-tie',
-                    'label' => 'Gestor: ' . $nombre_g,
-                    'url'   => '?' . http_build_query(array_diff_key($_GET, ['gestor' => '', 'pagina' => '']))
-                ];
+                $chips_activos[] = ['icono' => 'fa-user-tie','label' => 'Gestor: ' . $nombre_g,'url'   => '?' . http_build_query(array_diff_key($_GET, ['gestor' => '', 'pagina' => '']))];
             }
-
             if ($filtro_fecha !== 'todos' && !empty($filtro_fecha)) {
-                $labels_fecha = [
-                    'hoy' => 'Hoy',
-                    'semana' => 'Esta semana',
-                    'mes' => 'Este mes',
-                    'año' => 'Este año',
-                    'personalizado' => 'Desde ' . ($filtro_fecha_desde ?: '?') . ' hasta ' . ($filtro_fecha_hasta ?: '?')
-                ];
-                $chips_activos[] = [
-                    'icono' => 'fa-calendar-alt',
-                    'label' => 'Fecha: ' . ($labels_fecha[$filtro_fecha] ?? $filtro_fecha),
-                    'url'   => '?' . http_build_query(array_diff_key($_GET, ['fecha' => '', 'fecha_desde' => '', 'fecha_hasta' => '', 'pagina' => '']))
-                ];
+                $labels_fecha = ['hoy' => 'Hoy','semana' => 'Esta semana','mes' => 'Este mes','año' => 'Este año','personalizado' => 'Desde ' . ($filtro_fecha_desde ?: '?') . ' hasta ' . ($filtro_fecha_hasta ?: '?')];
+                $chips_activos[] = ['icono' => 'fa-calendar-alt','label' => 'Fecha: ' . ($labels_fecha[$filtro_fecha] ?? $filtro_fecha),'url'   => '?' . http_build_query(array_diff_key($_GET, ['fecha' => '', 'fecha_desde' => '', 'fecha_hasta' => '', 'pagina' => '']))];
             }
             ?>
 
@@ -719,9 +685,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                     <span class="chips-label"><i class="fas fa-filter"></i> Filtros activos:</span>
                     <?php foreach ($chips_activos as $chip): ?>
                         <a href="<?php echo htmlspecialchars($chip['url']); ?>" class="chip-filtro" title="Quitar este filtro">
-                            <i class="fas <?php echo $chip['icono']; ?>"></i>
-                            <?php echo htmlspecialchars($chip['label']); ?>
-                            <i class="fas fa-times chip-close"></i>
+                            <i class="fas <?php echo $chip['icono']; ?>"></i> <?php echo htmlspecialchars($chip['label']); ?> <i class="fas fa-times chip-close"></i>
                         </a>
                     <?php endforeach; ?>
                 </div>
@@ -745,23 +709,20 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                                 <div class="pqrs-header">
                                     <span class="pqrs-codigo"><?php echo htmlspecialchars($pqrs['codigo']); ?></span>
                                     <span class="pqrs-asunto"><?php echo htmlspecialchars($pqrs['asunto']); ?></span>
-                                    <?php 
-                                    $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null);
-                                    ?>
+                                    <?php $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null); ?>
                                     <?php if ($info_limite): ?>
-                                        <span class="badge-fecha <?php echo $info_limite['clase']; ?>">
-                                            <i class="fas fa-clock"></i> <?php echo $info_limite['texto']; ?>
-                                        </span>
+                                        <span class="badge-fecha <?php echo $info_limite['clase']; ?>"><i class="fas fa-clock"></i> <?php echo $info_limite['texto']; ?></span>
                                     <?php endif; ?>
                                 </div>
                                 <div class="pqrs-meta">
                                     <span class="cliente-info"><i class="fas fa-user"></i> <?php echo htmlspecialchars($pqrs['nombre_completo']); ?></span>
-                                    
                                     <?php if (!empty($pqrs['placa'])): ?>
-                                        <!-- 🆕 Mostrar placa si tiene -->
                                         <span class="placa-info"><i class="fas fa-car"></i> <?php echo htmlspecialchars($pqrs['placa']); ?></span>
                                     <?php endif; ?>
-                                    
+                                    <?php if (!empty($pqrs['ciudad_concesionario'])): ?>
+                                        <!-- 🆕 Mostrar sede si tiene -->
+                                        <span class="sede-info"><i class="fas fa-map-marker-alt"></i> <?php echo htmlspecialchars($pqrs['ciudad_concesionario']); ?></span>
+                                    <?php endif; ?>
                                     <?php if (!empty($pqrs['gestor_nombre'])): ?>
                                         <span class="gestor-info"><i class="fas fa-user-tie"></i> <?php echo htmlspecialchars($pqrs['gestor_nombre']); ?></span>
                                     <?php endif; ?>
@@ -777,9 +738,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                                 <?php endif; ?>
                             </div>
                             <div class="pqrs-estado">
-                                <span class="badge-estado <?php echo $estado_info['clase']; ?>">
-                                    <i class="fas <?php echo $estado_info['icono']; ?>"></i> <?php echo $estado_info['texto']; ?>
-                                </span>
+                                <span class="badge-estado <?php echo $estado_info['clase']; ?>"><i class="fas <?php echo $estado_info['icono']; ?>"></i> <?php echo $estado_info['texto']; ?></span>
                                 <?php if ($pqrs['mensajes_nuevos'] > 0): ?>
                                     <span class="badge-mensajes"><i class="fas fa-bell"></i> <?php echo $pqrs['mensajes_nuevos']; ?> nuevo<?php echo $pqrs['mensajes_nuevos'] > 1 ? 's' : ''; ?></span>
                                 <?php elseif ($pqrs['total_mensajes'] > 0): ?>
@@ -838,12 +797,9 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                 setTimeout(function() {
                     mensajeExito.style.transition = 'opacity 0.5s ease';
                     mensajeExito.style.opacity = '0';
-                    setTimeout(function() {
-                        mensajeExito.style.display = 'none';
-                    }, 500);
+                    setTimeout(function() { mensajeExito.style.display = 'none'; }, 500);
                 }, 3000);
             }
-
             const selectFecha = document.getElementById('selectFecha');
             const rangoFechas = document.getElementById('rangoFechas');
             const rangoFechasHasta = document.getElementById('rangoFechasHasta');
@@ -854,7 +810,6 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                     if (rangoFechasHasta) rangoFechasHasta.style.display = esPersonalizado ? '' : 'none';
                 });
             }
-
             if (window.location.search.includes('pagina=')) {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             }
