@@ -109,7 +109,7 @@ $filtro_estado        = $_GET['estado']        ?? '';
 $filtro_tipo          = $_GET['tipo']          ?? '';
 $filtro_gestor        = $_GET['gestor']        ?? '';
 $filtro_sede          = $_GET['sede']          ?? '';
-$filtro_dias          = isset($_GET['dias']) && $_GET['dias'] !== '' ? (int)$_GET['dias'] : 0; // 🆕 Días para vencer
+$filtro_dias          = isset($_GET['dias']) && $_GET['dias'] !== '' ? (int)$_GET['dias'] : 0; // Días de plazo
 $filtro_fecha         = $_GET['fecha']         ?? 'todos';
 $filtro_fecha_desde   = $_GET['fecha_desde']   ?? '';
 $filtro_fecha_hasta   = $_GET['fecha_hasta']   ?? '';
@@ -140,10 +140,10 @@ if (!empty($filtro_sede)) {
     $params[] = $filtro_sede;
 }
 
-// 🆕 Filtro por DÍAS para vencer (solo muestra las que faltan X días o menos)
+// 🆕 Filtro por DÍAS DE PLAZO (el número seleccionado en el calendario)
 if ($filtro_dias > 0) {
-    $where[] = "p.fecha_limite IS NOT NULL";
-    $where[] = "DATE(p.fecha_limite) BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL ? DAY)";
+    $where[] = "p.dias_plazo IS NOT NULL";
+    $where[] = "p.dias_plazo <= ?";
     $params[] = $filtro_dias;
 }
 
@@ -326,10 +326,10 @@ if (isset($_SESSION['error'])) {
     unset($_SESSION['error']);
 }
 
-// ¿Hay filtros activos? (incluye días para vencer)
+// ¿Hay filtros activos?
 $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty($filtro_gestor) 
                       || !empty($filtro_sede)
-                      || $filtro_dias > 0 // 🆕
+                      || $filtro_dias > 0
                       || ($filtro_fecha !== 'todos' && !empty($filtro_fecha))
                       || !empty($filtro_buscar_codigo)
                       || !empty($filtro_placa);
@@ -602,7 +602,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <!-- 🆕 FILTRO POR SEDE -->
+                        <!-- FILTRO POR SEDE -->
                         <div class="filtro-grupo">
                             <label><i class="fas fa-map-marker-alt"></i> Sede</label>
                             <select name="sede">
@@ -616,17 +616,17 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                         </div>
                     </div>
 
-                    <!-- Fila 2: Placa + Días para vencer + Fechas -->
+                    <!-- Fila 2: Placa + Días de plazo + Fechas -->
                     <div class="filtros-fila">
                         <div class="filtro-grupo">
                             <label><i class="fas fa-car"></i> Placa del Vehículo</label>
                             <input type="text" name="placa" value="<?php echo htmlspecialchars($filtro_placa); ?>" placeholder="Ej: ABC123" autocomplete="off" style="text-transform: uppercase;">
                         </div>
 
-                        <!-- 🆕 FILTRO POR DÍAS PARA VENCER -->
+                        <!-- FILTRO POR DÍAS DE PLAZO -->
                         <div class="filtro-grupo">
-                            <label><i class="fas fa-hourglass-half"></i> Días para vencer</label>
-                            <input type="number" name="dias" value="<?php echo $filtro_dias > 0 ? $filtro_dias : ''; ?>" placeholder="Ej: 1, 2, 3, 10" min="1" max="365" style="text-align: center;">
+                            <label><i class="fas fa-hourglass-half"></i> Días de plazo</label>
+                            <input type="number" name="dias" value="<?php echo $filtro_dias > 0 ? $filtro_dias : ''; ?>" placeholder="Ej: 6, 7, 10..." min="1" max="365" style="text-align: center;">
                         </div>
 
                         <div class="filtro-grupo">
@@ -670,9 +670,9 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
             if (!empty($filtro_placa)) {
                 $chips_activos[] = ['icono' => 'fa-car','label' => 'Placa: ' . $filtro_placa,'url'   => '?' . http_build_query(array_diff_key($_GET, ['placa' => '', 'pagina' => '']))];
             }
-            // 🆕 Chip de Días para vencer
+            // Chip de Días de plazo
             if ($filtro_dias > 0) {
-                $chips_activos[] = ['icono' => 'fa-hourglass-half','label' => 'Vencen en ' . $filtro_dias . ' día' . ($filtro_dias > 1 ? 's' : '') . ' o menos','url'   => '?' . http_build_query(array_diff_key($_GET, ['dias' => '', 'pagina' => '']))];
+                $chips_activos[] = ['icono' => 'fa-hourglass-half','label' => 'Plazo de ' . $filtro_dias . ' día' . ($filtro_dias > 1 ? 's' : '') . ' o menos','url'   => '?' . http_build_query(array_diff_key($_GET, ['dias' => '', 'pagina' => '']))];
             }
             // Chip de Sede
             if (!empty($filtro_sede)) {
@@ -728,7 +728,10 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) || !empty(
                                 <div class="pqrs-header">
                                     <span class="pqrs-codigo"><?php echo htmlspecialchars($pqrs['codigo']); ?></span>
                                     <span class="pqrs-asunto"><?php echo htmlspecialchars($pqrs['asunto']); ?></span>
-                                    <?php $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null); ?>
+                                    <?php 
+                                    // Pasamos tambien el dias_plazo
+                                    $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null, $pqrs['dias_plazo'] ?? null); 
+                                    ?>
                                     <?php if ($info_limite): ?>
                                         <span class="badge-fecha <?php echo $info_limite['clase']; ?>"><i class="fas fa-clock"></i> <?php echo $info_limite['texto']; ?></span>
                                     <?php endif; ?>

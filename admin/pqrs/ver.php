@@ -17,35 +17,17 @@ if (!isset($_SESSION['usuario_id'])) {
 $rol_usuario = (int)($_SESSION['rol'] ?? 3);
 $usuario_id  = (int)$_SESSION['usuario_id'];
 
-// ============================================
-// ✅ CONTROL DE ACCESO POR ROL + PERMISO PQRS
-// ============================================
 if ($rol_usuario === 1) {
-    // Admin: acceso total ✅
-
+    // Admin
 } elseif ($rol_usuario === 2) {
-    // Supervisor: verificar que tenga permiso de PQRS
-    $stmt = $pdo->prepare("
-        SELECT COUNT(*) AS tiene_permiso
-        FROM permisos_usuarios pu
-        JOIN modulos m ON pu.modulo_id = m.id
-        WHERE pu.usuario_id = ?
-          AND m.nombre = 'PQRS'
-          AND m.activo = 1
-    ");
+    $stmt = $pdo->prepare("SELECT COUNT(*) AS tiene_permiso FROM permisos_usuarios pu JOIN modulos m ON pu.modulo_id = m.id WHERE pu.usuario_id = ? AND m.nombre = 'PQRS' AND m.activo = 1");
     $stmt->execute([$usuario_id]);
-    $permiso = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if ((int)($permiso['tiene_permiso'] ?? 0) === 0) {
-        // ❌ Supervisor SIN permiso PQRS → fuera
+    if ((int)($stmt->fetch(PDO::FETCH_ASSOC)['tiene_permiso'] ?? 0) === 0) {
         $_SESSION['error'] = "❌ No tienes permiso para ver esta PQRS.";
         header('Location: ../../aplicaciones/otros/pqrs/index.php');
         exit();
     }
-    // ✅ Supervisor CON permiso PQRS → acceso total
-
 } else {
-    // Rol 3 (usuario normal) → redirigir a la vista pública de su PQRS
     $id_redir = intval($_GET['id'] ?? 0);
     header('Location: ../../aplicaciones/otros/pqrs/ver.php?id=' . $id_redir);
     exit();
@@ -58,7 +40,6 @@ $nombre_usuario = $usuario['nombre_completo'];
 // 2. VALIDAR ID
 // ============================================
 $pqrs_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
-
 if ($pqrs_id <= 0) {
     $_SESSION['error'] = "❌ PQRS no válida";
     header('Location: index.php');
@@ -66,20 +47,9 @@ if ($pqrs_id <= 0) {
 }
 
 // ============================================
-// 3. CARGAR LA PQRS (inicial)
+// 3. CARGAR LA PQRS
 // ============================================
-$stmt = $pdo->prepare("
-    SELECT 
-        p.*,
-        u.nombre_completo AS gestor_principal_nombre,
-        u.usuario          AS gestor_principal_usuario,
-        u.email            AS gestor_principal_email,
-        u.cargo            AS gestor_principal_cargo
-    FROM pqrs p
-    LEFT JOIN usuarios u ON p.gestor_principal_id = u.id
-    WHERE p.id = ?
-    LIMIT 1
-");
+$stmt = $pdo->prepare("SELECT p.*, u.nombre_completo AS gestor_principal_nombre, u.usuario AS gestor_principal_usuario, u.email AS gestor_principal_email, u.cargo AS gestor_principal_cargo FROM pqrs p LEFT JOIN usuarios u ON p.gestor_principal_id = u.id WHERE p.id = ? LIMIT 1");
 $stmt->execute([$pqrs_id]);
 $pqrs = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -89,32 +59,16 @@ if (!$pqrs) {
     exit();
 }
 
-// 🔑 Verificar si esta PQRS tiene vencimiento pendiente
 verificarVencimientoPQRS($pdo, $pqrs_id);
 
-// Recargar datos después de la verificación
-$stmt = $pdo->prepare("
-    SELECT 
-        p.*,
-        u.nombre_completo AS gestor_principal_nombre,
-        u.usuario          AS gestor_principal_usuario,
-        u.email            AS gestor_principal_email,
-        u.cargo            AS gestor_principal_cargo
-    FROM pqrs p
-    LEFT JOIN usuarios u ON p.gestor_principal_id = u.id
-    WHERE p.id = ?
-    LIMIT 1
-");
+$stmt = $pdo->prepare("SELECT p.*, u.nombre_completo AS gestor_principal_nombre, u.usuario AS gestor_principal_usuario, u.email AS gestor_principal_email, u.cargo AS gestor_principal_cargo FROM pqrs p LEFT JOIN usuarios u ON p.gestor_principal_id = u.id WHERE p.id = ? LIMIT 1");
 $stmt->execute([$pqrs_id]);
 $pqrs = $stmt->fetch(PDO::FETCH_ASSOC);
 
-// ============================================
-// 3.5 VERIFICAR SI ESTÁ CERRADA (BLOQUEO TOTAL)
-// ============================================
 $ticket_cerrado = ($pqrs['estado'] === 'cerrado');
 
 // ============================================
-// 4. PROCESAR ACCIONES POST (con PRG)
+// 4. PROCESAR ACCIONES POST
 // ============================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
@@ -126,255 +80,149 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     try {
-        // ----------------------------------------
-        // ENVIAR COMENTARIO
-        // ----------------------------------------
+        // --- COMENTAR ---
         if ($action === 'comentar') {
             $texto = trim($_POST['mensaje'] ?? '');
             $archivo_info = null;
-            
             if (!empty($_FILES['archivo']['name'])) {
                 $archivo_info = procesarArchivoSubido($_FILES['archivo'], $pqrs['codigo']);
-                
                 if (isset($archivo_info['error'])) {
                     $_SESSION['error'] = "❌ " . $archivo_info['error'];
-                    header("Location: ver.php?id=$pqrs_id");
-                    exit();
+                    header("Location: ver.php?id=$pqrs_id"); exit();
                 }
             }
-            
             if (empty($texto) && !$archivo_info) {
                 $_SESSION['error'] = "❌ Escribe un mensaje o adjunta un archivo";
             } else {
                 if ($archivo_info) {
-                    $stmt = $pdo->prepare("
-                        INSERT INTO pqrs_mensajes 
-                            (pqrs_id, usuario_id, mensaje, tipo, archivo, archivo_tipo, archivo_nombre_original, leido, creado_el)
-                        VALUES 
-                            (?, ?, ?, 'comentario', ?, ?, ?, 0, NOW())
-                    ");
-                    $stmt->execute([
-                        $pqrs_id, 
-                        $usuario_id, 
-                        $texto, 
-                        $archivo_info['archivo'],
-                        $archivo_info['archivo_tipo'],
-                        $archivo_info['archivo_nombre_original']
-                    ]);
+                    $stmt = $pdo->prepare("INSERT INTO pqrs_mensajes (pqrs_id, usuario_id, mensaje, tipo, archivo, archivo_tipo, archivo_nombre_original, leido, creado_el) VALUES (?, ?, ?, 'comentario', ?, ?, ?, 0, NOW())");
+                    $stmt->execute([$pqrs_id, $usuario_id, $texto, $archivo_info['archivo'], $archivo_info['archivo_tipo'], $archivo_info['archivo_nombre_original']]);
                 } else {
-                    $stmt = $pdo->prepare("
-                        INSERT INTO pqrs_mensajes 
-                            (pqrs_id, usuario_id, mensaje, tipo, leido, creado_el)
-                        VALUES 
-                            (?, ?, ?, 'comentario', 0, NOW())
-                    ");
+                    $stmt = $pdo->prepare("INSERT INTO pqrs_mensajes (pqrs_id, usuario_id, mensaje, tipo, leido, creado_el) VALUES (?, ?, ?, 'comentario', 0, NOW())");
                     $stmt->execute([$pqrs_id, $usuario_id, $texto]);
                 }
-                
-                $pdo->prepare("UPDATE pqrs SET actualizado_el = NOW() WHERE id = ?")
-                    ->execute([$pqrs_id]);
-                
+                $pdo->prepare("UPDATE pqrs SET actualizado_el = NOW() WHERE id = ?")->execute([$pqrs_id]);
                 $_SESSION['mensaje'] = "✅ Comentario publicado";
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // CAMBIAR ESTADO
-        // ----------------------------------------
+        // --- CAMBIAR ESTADO ---
         elseif ($action === 'cambiar_estado') {
             $nuevo_estado = $_POST['nuevo_estado'] ?? '';
-            $estados_validos = ['abierto', 'en_proceso', 'analisis_servicio_cliente', 'cerrado'];
-            
-            if (!in_array($nuevo_estado, $estados_validos)) {
+            if (!in_array($nuevo_estado, ['abierto', 'en_proceso', 'analisis_servicio_cliente', 'cerrado'])) {
                 $_SESSION['error'] = "❌ Estado no válido";
             } elseif ($nuevo_estado === $pqrs['estado']) {
                 $_SESSION['error'] = "❌ La PQRS ya está en ese estado";
             } else {
                 $estado_anterior = $pqrs['estado'];
-                
                 if ($nuevo_estado === 'cerrado') {
                     $stmt = $pdo->prepare("UPDATE pqrs SET estado = ?, fecha_cierre = NOW(), actualizado_el = NOW() WHERE id = ?");
                 } else {
                     $stmt = $pdo->prepare("UPDATE pqrs SET estado = ?, actualizado_el = NOW() WHERE id = ?");
                 }
                 $stmt->execute([$nuevo_estado, $pqrs_id]);
-                
                 registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'cambio_estado', $estado_anterior, $nuevo_estado);
-                
                 $_SESSION['mensaje'] = "✅ Estado cambiado a " . estadoLegible($nuevo_estado);
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // CERRAR PQRS
-        // ----------------------------------------
+        // --- CERRAR PQRS ---
         elseif ($action === 'cerrar') {
             if ($pqrs['estado'] === 'cerrado') {
                 $_SESSION['error'] = "❌ La PQRS ya está cerrada";
             } else {
                 $estado_anterior = $pqrs['estado'];
-                
                 $stmt = $pdo->prepare("UPDATE pqrs SET estado = 'cerrado', fecha_cierre = NOW(), actualizado_el = NOW() WHERE id = ?");
                 $stmt->execute([$pqrs_id]);
-                
                 registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'cierre', $estado_anterior, 'cerrado');
-                
                 $_SESSION['mensaje'] = "✅ PQRS cerrada correctamente";
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // REABRIR PQRS
-        // ----------------------------------------
+        // --- REABRIR PQRS ---
         elseif ($action === 'reabrir') {
             if ($pqrs['estado'] !== 'cerrado') {
                 $_SESSION['error'] = "❌ Solo se pueden reabrir PQRS cerradas";
             } else {
                 $stmt = $pdo->prepare("UPDATE pqrs SET estado = 'abierto', fecha_cierre = NULL, actualizado_el = NOW() WHERE id = ?");
                 $stmt->execute([$pqrs_id]);
-                
                 registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'reapertura', 'cerrado', 'abierto');
-                
                 $_SESSION['mensaje'] = "✅ PQRS reabierta. Ahora está en estado Abierto.";
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // ASIGNAR / CAMBIAR GESTOR PRINCIPAL
-        // ----------------------------------------
+        // --- ASIGNAR PRINCIPAL ---
         elseif ($action === 'asignar_principal') {
             $nuevo_gestor_id = intval($_POST['gestor_id'] ?? 0);
-            
             if ($nuevo_gestor_id <= 0) {
                 $_SESSION['error'] = "❌ Debes seleccionar un gestor";
             } else {
-                $stmt = $pdo->prepare("
-                    SELECT u.id, u.nombre_completo, u.email 
-                    FROM usuarios u
-                    INNER JOIN pqrs_gestores_usuarios gu ON gu.usuario_id = u.id AND gu.activo = 1
-                    WHERE u.id = ? AND u.activo = 1
-                    LIMIT 1
-                ");
+                $stmt = $pdo->prepare("SELECT u.id, u.nombre_completo, u.email FROM usuarios u INNER JOIN pqrs_gestores_usuarios gu ON gu.usuario_id = u.id AND gu.activo = 1 WHERE u.id = ? AND u.activo = 1 LIMIT 1");
                 $stmt->execute([$nuevo_gestor_id]);
                 $nuevo_gestor = $stmt->fetch(PDO::FETCH_ASSOC);
-                
                 if (!$nuevo_gestor) {
                     $_SESSION['error'] = "❌ Usuario no válido o no es gestor";
                 } else {
                     $gestor_anterior = $pqrs['gestor_principal_nombre'] ?? null;
-                    
-                    $stmt = $pdo->prepare("UPDATE pqrs SET gestor_principal_id = ?, fecha_asignacion = NOW(), actualizado_el = NOW() WHERE id = ?");
-                    $stmt->execute([$nuevo_gestor_id, $pqrs_id]);
-                    
-                    $stmt = $pdo->prepare("INSERT IGNORE INTO pqrs_gestores (pqrs_id, usuario_id, asignado_por, fecha_asignacion) VALUES (?, ?, ?, NOW())");
-                    $stmt->execute([$pqrs_id, $nuevo_gestor_id, $usuario_id]);
-                    
+                    $pdo->prepare("UPDATE pqrs SET gestor_principal_id = ?, fecha_asignacion = NOW(), actualizado_el = NOW() WHERE id = ?")->execute([$nuevo_gestor_id, $pqrs_id]);
+                    $pdo->prepare("INSERT IGNORE INTO pqrs_gestores (pqrs_id, usuario_id, asignado_por, fecha_asignacion) VALUES (?, ?, ?, NOW())")->execute([$pqrs_id, $nuevo_gestor_id, $usuario_id]);
                     $accion_tipo = $gestor_anterior ? 'reasignacion' : 'asignacion';
                     registrarEventoSistema($pdo, $pqrs_id, $usuario_id, $accion_tipo, $gestor_anterior, $nuevo_gestor['nombre_completo']);
-                    
                     if (!empty($nuevo_gestor['email'])) {
-                        enviarNotificacionAsignacionPQRS(
-                            $nuevo_gestor['email'],
-                            $nuevo_gestor['nombre_completo'],
-                            $pqrs,
-                            $nombre_usuario
-                        );
-                    } else {
-                        error_log("⚠️ Gestor {$nuevo_gestor['nombre_completo']} (id {$nuevo_gestor_id}) sin email registrado, no se pudo notificar la asignación de la PQRS {$pqrs['codigo']}");
+                        enviarNotificacionAsignacionPQRS($nuevo_gestor['email'], $nuevo_gestor['nombre_completo'], $pqrs, $nombre_usuario);
                     }
-                    
                     $_SESSION['mensaje'] = "✅ Gestor asignado: " . $nuevo_gestor['nombre_completo'];
                 }
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // AGREGAR GESTOR SECUNDARIO (COLABORADOR)
-        // ----------------------------------------
+        // --- AGREGAR COLABORADOR ---
         elseif ($action === 'agregar_gestor') {
             $nuevo_gestor_id = intval($_POST['gestor_id'] ?? 0);
-            
             if ($nuevo_gestor_id <= 0) {
                 $_SESSION['error'] = "❌ Debes seleccionar un gestor";
             } elseif ($nuevo_gestor_id == $pqrs['gestor_principal_id']) {
                 $_SESSION['error'] = "❌ Ese usuario ya es el gestor principal";
             } else {
-                $stmt = $pdo->prepare("
-                    SELECT u.id, u.nombre_completo, u.email 
-                    FROM usuarios u
-                    INNER JOIN pqrs_gestores_usuarios gu ON gu.usuario_id = u.id AND gu.activo = 1
-                    WHERE u.id = ? AND u.activo = 1
-                    LIMIT 1
-                ");
+                $stmt = $pdo->prepare("SELECT u.id, u.nombre_completo, u.email FROM usuarios u INNER JOIN pqrs_gestores_usuarios gu ON gu.usuario_id = u.id AND gu.activo = 1 WHERE u.id = ? AND u.activo = 1 LIMIT 1");
                 $stmt->execute([$nuevo_gestor_id]);
                 $nuevo_gestor = $stmt->fetch(PDO::FETCH_ASSOC);
-                
                 if (!$nuevo_gestor) {
                     $_SESSION['error'] = "❌ Usuario no válido";
                 } else {
                     $stmt = $pdo->prepare("SELECT 1 FROM pqrs_gestores WHERE pqrs_id = ? AND usuario_id = ? LIMIT 1");
                     $stmt->execute([$pqrs_id, $nuevo_gestor_id]);
-                    
                     if ($stmt->fetch()) {
                         $_SESSION['error'] = "❌ Ese gestor ya está asignado a esta PQRS";
                     } else {
-                        $stmt = $pdo->prepare("INSERT INTO pqrs_gestores (pqrs_id, usuario_id, asignado_por, fecha_asignacion) VALUES (?, ?, ?, NOW())");
-                        $stmt->execute([$pqrs_id, $nuevo_gestor_id, $usuario_id]);
-                        
+                        $pdo->prepare("INSERT INTO pqrs_gestores (pqrs_id, usuario_id, asignado_por, fecha_asignacion) VALUES (?, ?, ?, NOW())")->execute([$pqrs_id, $nuevo_gestor_id, $usuario_id]);
                         registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'agregar_gestor', null, $nuevo_gestor['nombre_completo']);
-                        
-                        // ✅ NUEVO: enviar notificación por correo al colaborador
                         if (!empty($nuevo_gestor['email'])) {
-                            enviarNotificacionColaboradorPQRS(
-                                $nuevo_gestor['email'],
-                                $nuevo_gestor['nombre_completo'],
-                                $pqrs,
-                                $nombre_usuario
-                            );
-                        } else {
-                            error_log("⚠️ Colaborador {$nuevo_gestor['nombre_completo']} (id {$nuevo_gestor_id}) sin email registrado, no se pudo notificar la colaboración de la PQRS {$pqrs['codigo']}");
+                            enviarNotificacionColaboradorPQRS($nuevo_gestor['email'], $nuevo_gestor['nombre_completo'], $pqrs, $nombre_usuario);
                         }
-                        
                         $_SESSION['mensaje'] = "✅ Gestor añadido: " . $nuevo_gestor['nombre_completo'];
                     }
                 }
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // QUITAR GESTOR SECUNDARIO
-        // ----------------------------------------
+        // --- QUITAR COLABORADOR ---
         elseif ($action === 'quitar_gestor') {
             $gestor_a_quitar = intval($_POST['gestor_id'] ?? 0);
-            
             if ($gestor_a_quitar <= 0) {
                 $_SESSION['error'] = "❌ Gestor no válido";
             } else {
                 $stmt = $pdo->prepare("SELECT u.nombre_completo FROM usuarios u WHERE u.id = ?");
                 $stmt->execute([$gestor_a_quitar]);
                 $gestor_info = $stmt->fetch(PDO::FETCH_ASSOC);
-                
                 $stmt = $pdo->prepare("DELETE FROM pqrs_gestores WHERE pqrs_id = ? AND usuario_id = ?");
                 $stmt->execute([$pqrs_id, $gestor_a_quitar]);
-                
                 if ($stmt->rowCount() > 0) {
                     registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'quitar_gestor', $gestor_info['nombre_completo'] ?? null, null);
                     $_SESSION['mensaje'] = "✅ Gestor removido";
@@ -382,208 +230,108 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['error'] = "❌ No se pudo remover el gestor";
                 }
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // GUARDAR FECHA LÍMITE
-        // ----------------------------------------
+        // --- GUARDAR FECHA LÍMITE ---
         elseif ($action === 'guardar_fecha_limite') {
             $tipo_fecha = $_POST['tipo_fecha'] ?? 'sin_fecha';
             $fecha_anterior = $pqrs['fecha_limite'] ?? null;
-            $estado_anterior = $pqrs['estado'];
             
             if ($tipo_fecha === 'sin_fecha') {
-                $pdo->prepare("UPDATE pqrs SET fecha_limite = NULL, actualizado_el = NOW() WHERE id = ?")
-                    ->execute([$pqrs_id]);
+                // 🆕 Solo limpia la fecha y deja la PQRS en proceso
+                $pdo->prepare("UPDATE pqrs SET fecha_limite = NULL, dias_plazo = NULL, estado = 'en_proceso', actualizado_el = NOW() WHERE id = ?")->execute([$pqrs_id]);
                 
                 if (!empty($fecha_anterior)) {
-                    registrarEventoSistema(
-                        $pdo, $pqrs_id, $usuario_id,
-                        'fecha_limite_cancelada',
-                        $fecha_anterior,
-                        null
-                    );
+                    registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'fecha_limite_cancelada', $fecha_anterior, null);
                 }
-                
-                $_SESSION['mensaje'] = "✅ Fecha límite cancelada";
+                $_SESSION['mensaje'] = "✅ Plazo eliminado. La PQRS sigue en proceso.";
                 
             } elseif ($tipo_fecha === 'con_fecha') {
-                $fecha = $_POST['fecha_limite'] ?? '';
+                $fechas_json = $_POST['fechas_seleccionadas'] ?? '[]';
+                $fechas = json_decode($fechas_json, true);
                 
-                if (empty($fecha)) {
-                    $_SESSION['error'] = "❌ Debes seleccionar una fecha";
+                if (empty($fechas) || !is_array($fechas)) {
+                    $_SESSION['error'] = "❌ Debes seleccionar al menos un día en el calendario";
                 } else {
-                    $fecha_obj = DateTime::createFromFormat('Y-m-d', $fecha);
-                    if (!$fecha_obj) {
-                        $_SESSION['error'] = "❌ Fecha no válida";
-                    } elseif ($fecha_obj < new DateTime('today')) {
-                        $_SESSION['error'] = "❌ La fecha debe ser hoy o posterior";
+                    sort($fechas);
+                    // 🆕 Guardamos la fecha a las 00:00:00 para que el conteo de días sea exacto
+                    $fecha_limite = end($fechas) . ' 00:00:00';
+                    $dias_plazo = count($fechas);
+                    
+                    $fecha_obj = DateTime::createFromFormat('Y-m-d', substr($fecha_limite, 0, 10));
+                    if (!$fecha_obj || $fecha_obj < new DateTime('today')) {
+                        $_SESSION['error'] = "❌ La fecha límite no puede ser anterior a hoy";
                     } else {
-                        $nuevo_estado = 'en_proceso';
-                        $cambia_estado = ($estado_anterior !== 'en_proceso');
+                        $nuevo_estado = 'en_proceso'; // Siempre en proceso al asignar plazo
+                        $pdo->prepare("UPDATE pqrs SET fecha_limite = ?, dias_plazo = ?, estado = ?, actualizado_el = NOW() WHERE id = ?")->execute([$fecha_limite, $dias_plazo, $nuevo_estado, $pqrs_id]);
                         
-                        if ($cambia_estado) {
-                            $pdo->prepare("
-                                UPDATE pqrs 
-                                SET fecha_limite = ?, estado = 'en_proceso', actualizado_el = NOW() 
-                                WHERE id = ?
-                            ")->execute([$fecha, $pqrs_id]);
-                        } else {
-                            $pdo->prepare("
-                                UPDATE pqrs 
-                                SET fecha_limite = ?, actualizado_el = NOW() 
-                                WHERE id = ?
-                            ")->execute([$fecha, $pqrs_id]);
-                        }
-                        
-                        if ($estado_anterior === 'analisis_servicio_cliente') {
-                            registrarEventoSistema(
-                                $pdo, $pqrs_id, $usuario_id,
-                                'reactivacion',
-                                null,
-                                $fecha,
-                                "🔓 Reactivado hasta el " . date('d/m/Y', strtotime($fecha))
-                            );
-                            $_SESSION['mensaje'] = "✅ Ticket reactivado hasta el " . date('d/m/Y', strtotime($fecha));
-                        }
-                        elseif (!empty($fecha_anterior)) {
-                            registrarEventoSistema(
-                                $pdo, $pqrs_id, $usuario_id,
-                                'fecha_limite_cambiada',
-                                $fecha_anterior,
-                                $fecha
-                            );
-                            $_SESSION['mensaje'] = "✅ Fecha límite cambiada a " . date('d/m/Y', strtotime($fecha));
-                        }
-                        else {
-                            registrarEventoSistema(
-                                $pdo, $pqrs_id, $usuario_id,
-                                'fecha_limite',
-                                null,
-                                $fecha
-                            );
-                            $_SESSION['mensaje'] = "✅ Fecha límite guardada: " . date('d/m/Y', strtotime($fecha));
-                        }
+                        $mensaje_fecha = $dias_plazo . ' día' . ($dias_plazo > 1 ? 's' : '') . ' (vence el ' . date('d/m/Y', strtotime($fecha_limite)) . ')';
+                        registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'fecha_limite', $fecha_anterior, $fecha_limite);
+                        $_SESSION['mensaje'] = "✅ Fecha límite guardada: $mensaje_fecha";
                     }
                 }
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
 
-        // ----------------------------------------
-        // DEVOLVER A EN PROCESO
-        // ----------------------------------------
+        // --- DEVOLVER A EN PROCESO ---
         elseif ($action === 'devolver_a_proceso') {
             if ($pqrs['estado'] === 'cerrado') {
                 $_SESSION['error'] = "❌ Debes reabrir la PQRS primero";
             } else {
-                $estado_anterior = $pqrs['estado'];
                 $tipo_fecha = $_POST['tipo_fecha'] ?? 'sin_fecha';
-                
                 $nueva_fecha = null;
-                if ($tipo_fecha === 'con_fecha' && !empty($_POST['fecha_limite'])) {
-                    $fecha_obj = DateTime::createFromFormat('Y-m-d', $_POST['fecha_limite']);
-                    if ($fecha_obj && $fecha_obj >= new DateTime('today')) {
-                        $nueva_fecha = $_POST['fecha_limite'];
+                $nuevos_dias = null;
+                if ($tipo_fecha === 'con_fecha') {
+                    $fechas_json = $_POST['fechas_seleccionadas'] ?? '[]';
+                    $fechas = json_decode($fechas_json, true);
+                    if (!empty($fechas) && is_array($fechas)) {
+                        sort($fechas);
+                        // 🆕 Igual, guardamos a las 00:00:00
+                        $nueva_fecha = end($fechas) . ' 00:00:00';
+                        $nuevos_dias = count($fechas);
                     }
                 }
-                
-                $stmt = $pdo->prepare("
-                    UPDATE pqrs 
-                    SET estado = 'en_proceso', fecha_limite = ?, actualizado_el = NOW() 
-                    WHERE id = ?
-                ");
-                $stmt->execute([$nueva_fecha, $pqrs_id]);
-                
-                registrarEventoSistema(
-                    $pdo, $pqrs_id, $usuario_id,
-                    'cambio_estado',
-                    $estado_anterior,
-                    'en_proceso'
-                );
-                
-                if ($nueva_fecha) {
-                    registrarEventoSistema(
-                        $pdo, $pqrs_id, $usuario_id,
-                        'fecha_limite',
-                        $pqrs['fecha_limite'] ?? null,
-                        $nueva_fecha
-                    );
-                }
-                
+                $pdo->prepare("UPDATE pqrs SET estado = 'en_proceso', fecha_limite = ?, dias_plazo = ?, actualizado_el = NOW() WHERE id = ?")->execute([$nueva_fecha, $nuevos_dias, $pqrs_id]);
+                registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'cambio_estado', $pqrs['estado'], 'en_proceso');
                 $_SESSION['mensaje'] = "✅ PQRS devuelta a En Proceso" . ($nueva_fecha ? " con nueva fecha límite" : "");
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // CAMBIAR PRIORIDAD
-        // ----------------------------------------
+        // --- CAMBIAR PRIORIDAD ---
         elseif ($action === 'cambiar_prioridad') {
             $nueva_prioridad = $_POST['prioridad'] ?? '';
-            $prioridades_validas = ['alta', 'media', 'baja'];
-            
-            if (!in_array($nueva_prioridad, $prioridades_validas)) {
+            if (!in_array($nueva_prioridad, ['alta', 'media', 'baja'])) {
                 $_SESSION['error'] = "❌ Prioridad no válida";
             } elseif ($nueva_prioridad === $pqrs['prioridad']) {
                 $_SESSION['error'] = "❌ La PQRS ya tiene esa prioridad";
             } else {
-                $prioridad_anterior = $pqrs['prioridad'];
-                
-                $stmt = $pdo->prepare("UPDATE pqrs SET prioridad = ?, actualizado_el = NOW() WHERE id = ?");
-                $stmt->execute([$nueva_prioridad, $pqrs_id]);
-                
-                registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'prioridad_cambiada', $prioridad_anterior, $nueva_prioridad);
-                
+                $pdo->prepare("UPDATE pqrs SET prioridad = ?, actualizado_el = NOW() WHERE id = ?")->execute([$nueva_prioridad, $pqrs_id]);
+                registrarEventoSistema($pdo, $pqrs_id, $usuario_id, 'prioridad_cambiada', $pqrs['prioridad'], $nueva_prioridad);
                 $_SESSION['mensaje'] = "✅ Prioridad cambiada a " . ucfirst($nueva_prioridad);
             }
-            
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
-        // ----------------------------------------
-        // Acción desconocida
-        // ----------------------------------------
         else {
             $_SESSION['error'] = "❌ Acción no reconocida";
-            header("Location: ver.php?id=$pqrs_id");
-            exit();
+            header("Location: ver.php?id=$pqrs_id"); exit();
         }
         
     } catch (Exception $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
         $_SESSION['error'] = "❌ Error: " . $e->getMessage();
-        header("Location: ver.php?id=$pqrs_id");
-        exit();
+        header("Location: ver.php?id=$pqrs_id"); exit();
     }
 }
 
 // ============================================
-// 5. RECARGAR PQRS (por si cambió en POST)
+// 5. RECARGAR PQRS
 // ============================================
-$stmt = $pdo->prepare("
-    SELECT 
-        p.*,
-        u.nombre_completo AS gestor_principal_nombre,
-        u.usuario          AS gestor_principal_usuario,
-        u.email            AS gestor_principal_email,
-        u.cargo            AS gestor_principal_cargo
-    FROM pqrs p
-    LEFT JOIN usuarios u ON p.gestor_principal_id = u.id
-    WHERE p.id = ?
-    LIMIT 1
-");
+$stmt = $pdo->prepare("SELECT p.*, u.nombre_completo AS gestor_principal_nombre, u.usuario AS gestor_principal_usuario, u.email AS gestor_principal_email, u.cargo AS gestor_principal_cargo FROM pqrs p LEFT JOIN usuarios u ON p.gestor_principal_id = u.id WHERE p.id = ? LIMIT 1");
 $stmt->execute([$pqrs_id]);
 $pqrs = $stmt->fetch(PDO::FETCH_ASSOC);
-
 $ticket_cerrado = ($pqrs['estado'] === 'cerrado');
 
 // ============================================
@@ -600,64 +348,31 @@ $puede_gestionar_gestores = !$ticket_cerrado;
 $puede_ver_historial      = true;
 
 // ============================================
-// 7. CARGAR GESTORES ASIGNADOS
+// 7. CARGAR GESTORES
 // ============================================
 $gestores_asignados = obtenerGestoresDePQRS($pdo, $pqrs_id);
 
-// ============================================
-// 8. CARGAR TODOS LOS GESTORES DISPONIBLES
-// ============================================
-$stmt = $pdo->query("
-    SELECT 
-        u.id,
-        u.nombre_completo,
-        u.usuario,
-        u.cargo
-    FROM usuarios u
-    INNER JOIN pqrs_gestores_usuarios gu ON gu.usuario_id = u.id AND gu.activo = 1
-    WHERE u.activo = 1
-    ORDER BY u.nombre_completo ASC
-");
+$stmt = $pdo->query("SELECT u.id, u.nombre_completo, u.usuario, u.cargo FROM usuarios u INNER JOIN pqrs_gestores_usuarios gu ON gu.usuario_id = u.id AND gu.activo = 1 WHERE u.activo = 1 ORDER BY u.nombre_completo ASC");
 $gestores_disponibles = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 // ============================================
-// 9. CARGAR MENSAJES (timeline)
+// 8. CARGAR MENSAJES
 // ============================================
-$stmt = $pdo->prepare("
-    SELECT 
-        m.*,
-        u.nombre_completo AS autor_nombre,
-        u.usuario          AS autor_usuario,
-        u.cargo            AS autor_cargo
-    FROM pqrs_mensajes m
-    LEFT JOIN usuarios u ON m.usuario_id = u.id
-    WHERE m.pqrs_id = ?
-    ORDER BY m.creado_el ASC
-");
+$stmt = $pdo->prepare("SELECT m.*, u.nombre_completo AS autor_nombre, u.usuario AS autor_usuario, u.cargo AS autor_cargo FROM pqrs_mensajes m LEFT JOIN usuarios u ON m.usuario_id = u.id WHERE m.pqrs_id = ? ORDER BY m.creado_el ASC");
 $stmt->execute([$pqrs_id]);
 $mensajes = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-// ============================================
-// 10. MARCAR MENSAJES COMO LEÍDOS
-// ============================================
 marcarMensajesLeidos($pdo, $pqrs_id, $usuario_id);
 
 // ============================================
-// 11. RECUPERAR MENSAJES FLASH
+// 9. RECUPERAR MENSAJES FLASH
 // ============================================
-$mensaje = '';
-$error = '';
-if (isset($_SESSION['mensaje'])) {
-    $mensaje = $_SESSION['mensaje'];
-    unset($_SESSION['mensaje']);
-}
-if (isset($_SESSION['error'])) {
-    $error = $_SESSION['error'];
-    unset($_SESSION['error']);
-}
+$mensaje = $_SESSION['mensaje'] ?? '';
+$error = $_SESSION['error'] ?? '';
+unset($_SESSION['mensaje'], $_SESSION['error']);
 
 // ============================================
-// 12. ESTADOS Y TIPOS
+// 10. ESTADOS Y TIPOS
 // ============================================
 $estados = [
     'abierto'                  => ['texto' => 'Abierto',                 'clase' => 'estado-abierto',   'icono' => 'fa-folder-open'],
@@ -679,10 +394,6 @@ $prioridades = [
     'media' => ['texto' => 'Media', 'clase' => 'prio-media', 'icono' => 'fa-minus-circle'],
     'baja'  => ['texto' => 'Baja',  'clase' => 'prio-baja',  'icono' => 'fa-arrow-down']
 ];
-
-// ============================================
-// 13. RENDERIZAR HTML
-// ============================================
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -692,6 +403,10 @@ $prioridades = [
     <title><?php echo htmlspecialchars($pqrs['codigo']); ?> | PQRSF</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/material_green.css">
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/es.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Poppins', sans-serif; background: #d3d3d3; color: #2c3e50; }
@@ -701,134 +416,62 @@ $prioridades = [
         .header .container { display: flex; justify-content: space-between; align-items: center; }
         .logo img { width: 130px; }
         .logo-subtitle { color: #8aa8b8; font-size: 14px; margin-top: -5px; }
-        .btn-volver {
-            background: #445960; color: white; padding: 8px 15px;
-            text-decoration: none; border-radius: 8px; transition: all 0.3s;
-            font-size: 14px; display: inline-flex; align-items: center; gap: 8px;
-        }
+        .btn-volver { background: #445960; color: white; padding: 8px 15px; text-decoration: none; border-radius: 8px; transition: all 0.3s; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
         .btn-volver:hover { background: #ffc107; color: #12232b; transform: translateY(-2px); }
 
-        .mensaje-exito, .mensaje-error {
-            padding: 12px 18px; border-radius: 8px; margin-bottom: 20px;
-            display: flex; align-items: center; gap: 10px; font-size: 14px;
-        }
+        .mensaje-exito, .mensaje-error { padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; display: flex; align-items: center; gap: 10px; font-size: 14px; }
         .mensaje-exito { background: #d4edda; color: #155724; border-left: 4px solid #27ae60; }
         .mensaje-error { background: #f8d7da; color: #721c24; border-left: 4px solid #e74c3c; }
 
-        .aviso-bloqueado {
-            background: linear-gradient(135deg, #e8f8f5, #d5f5e3);
-            border: 2px solid #27ae60; border-left: 6px solid #1e8449;
-            border-radius: 12px; padding: 16px 20px; margin-bottom: 20px;
-            display: flex; align-items: center; gap: 15px;
-            box-shadow: 0 4px 15px rgba(39,174,96,0.15);
-        }
+        .aviso-bloqueado { background: linear-gradient(135deg, #e8f8f5, #d5f5e3); border: 2px solid #27ae60; border-left: 6px solid #1e8449; border-radius: 12px; padding: 16px 20px; margin-bottom: 20px; display: flex; align-items: center; gap: 15px; box-shadow: 0 4px 15px rgba(39,174,96,0.15); }
         .aviso-bloqueado i { font-size: 28px; color: #1e8449; flex-shrink: 0; }
         .aviso-bloqueado strong { font-size: 15px; color: #1a7a3a; display: block; margin-bottom: 3px; }
         .aviso-bloqueado p { font-size: 13px; color: #196f3d; margin: 0; }
 
-        .pqrs-header-card {
-            background: white; border-radius: 16px; padding: 20px 25px;
-            margin-bottom: 20px; box-shadow: 0 2px 15px rgba(0,0,0,0.08);
-            display: flex; justify-content: space-between; align-items: center;
-            gap: 20px; flex-wrap: wrap; border-left: 6px solid #e67e22;
-        }
+        .pqrs-header-card { background: white; border-radius: 16px; padding: 20px 25px; margin-bottom: 20px; box-shadow: 0 2px 15px rgba(0,0,0,0.08); display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; border-left: 6px solid #e67e22; }
         .pqrs-header-card.estado-abierto { border-left-color: #f39c12; }
         .pqrs-header-card.estado-en_proceso { border-left-color: #3498db; }
         .pqrs-header-card.estado-analisis_servicio_cliente { border-left-color: #9b59b6; }
         .pqrs-header-card.estado-cerrado { border-left-color: #27ae60; }
 
-        .pqrs-titulo h1 {
-            font-size: 22px; color: #12232b; margin-bottom: 5px;
-            display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-        }
-        .pqrs-titulo .codigo {
-            font-size: 13px; background: #e8f0fe; color: #173742;
-            padding: 3px 12px; border-radius: 10px; font-weight: 700;
-        }
+        .pqrs-titulo h1 { font-size: 22px; color: #12232b; margin-bottom: 5px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .pqrs-titulo .codigo { font-size: 13px; background: #e8f0fe; color: #173742; padding: 3px 12px; border-radius: 10px; font-weight: 700; }
         .pqrs-titulo .asunto { font-size: 14px; color: #7f8c8d; font-weight: 400; }
 
         .pqrs-header-badges { display: flex; gap: 10px; flex-wrap: wrap; }
 
-        .badge-estado {
-            padding: 6px 15px; border-radius: 20px; font-size: 12px; font-weight: 600;
-            display: inline-flex; align-items: center; gap: 6px;
-        }
+        .badge-estado { padding: 6px 15px; border-radius: 20px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
         .estado-abierto { background: #fef9e7; color: #7f6000; border: 1px solid #f39c12; }
         .estado-proceso { background: #d6eaf8; color: #1a5276; border: 1px solid #3498db; }
         .estado-analisis { background: #ebdef0; color: #6c3483; border: 1px solid #9b59b6; }
         .estado-cerrado { background: #d5f5e3; color: #1a7a3a; border: 1px solid #27ae60; }
 
-        .badge-prioridad {
-            padding: 6px 15px; border-radius: 20px; font-size: 12px; font-weight: 600;
-            display: inline-flex; align-items: center; gap: 6px;
-        }
+        .badge-prioridad { padding: 6px 15px; border-radius: 20px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
         .prio-alta { background: #fadbd8; color: #922b21; border: 1px solid #e74c3c; }
         .prio-media { background: #fef9e7; color: #7f6000; border: 1px solid #f39c12; }
         .prio-baja { background: #eafaf1; color: #196f3d; border: 1px solid #27ae60; }
 
-        .pqrs-grid {
-            display: grid; grid-template-columns: 1fr 380px;
-            gap: 20px; margin-bottom: 20px;
-        }
+        .pqrs-grid { display: grid; grid-template-columns: 1fr 380px; gap: 20px; margin-bottom: 20px; }
         @media (max-width: 1024px) { .pqrs-grid { grid-template-columns: 1fr; } }
 
-        .card {
-            background: white; border-radius: 16px; padding: 22px;
-            box-shadow: 0 2px 15px rgba(0,0,0,0.08); margin-bottom: 20px;
-        }
-        .card h3 {
-            font-size: 15px; color: #12232b; margin-bottom: 15px;
-            border-left: 3px solid #e67e22; padding-left: 12px;
-            display: flex; align-items: center; gap: 8px;
-        }
+        .card { background: white; border-radius: 16px; padding: 22px; box-shadow: 0 2px 15px rgba(0,0,0,0.08); margin-bottom: 20px; }
+        .card h3 { font-size: 15px; color: #12232b; margin-bottom: 15px; border-left: 3px solid #e67e22; padding-left: 12px; display: flex; align-items: center; gap: 8px; }
         .card h3 i { color: #e67e22; font-size: 14px; }
 
-        .datos-grid {
-            display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-            gap: 12px;
-        }
-        .dato-item {
-            padding: 10px 12px; background: #f8f9fa; border-radius: 8px;
-            border-left: 3px solid #173742;
-        }
-        .dato-label {
-            font-size: 10.5px; color: #7f8c8d; text-transform: uppercase;
-            letter-spacing: 0.5px; font-weight: 600; margin-bottom: 3px;
-        }
+        .datos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+        .dato-item { padding: 10px 12px; background: #f8f9fa; border-radius: 8px; border-left: 3px solid #173742; }
+        .dato-label { font-size: 10.5px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; margin-bottom: 3px; }
         .dato-valor { font-size: 13.5px; color: #12232b; font-weight: 500; word-break: break-word; }
 
-        .descripcion-box {
-            margin-top: 15px; padding: 15px; background: #fafafa;
-            border-radius: 10px; border: 1px solid #f0f0f0;
-            font-size: 13.5px; line-height: 1.6; color: #2c3e50;
-            white-space: pre-wrap; max-height: 300px; overflow-y: auto;
-        }
+        .descripcion-box { margin-top: 15px; padding: 15px; background: #fafafa; border-radius: 10px; border: 1px solid #f0f0f0; font-size: 13.5px; line-height: 1.6; color: #2c3e50; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
 
         .acciones-seccion { display: flex; flex-direction: column; gap: 12px; }
-        .accion-grupo {
-            padding: 12px; background: #f8f9fa; border-radius: 10px;
-            border: 1px solid #e9ecef;
-        }
-        .accion-grupo label {
-            font-size: 11px; font-weight: 600; color: #445960;
-            text-transform: uppercase; letter-spacing: 0.3px;
-            display: block; margin-bottom: 6px;
-        }
-        .accion-grupo select,
-        .accion-grupo input[type="text"] {
-            width: 100%; padding: 8px 12px; border: 2px solid #e0e0e0;
-            border-radius: 6px; font-family: 'Poppins', sans-serif;
-            font-size: 13px; background: white; color: #2c3e50; cursor: pointer;
-        }
-        .accion-grupo select:focus,
-        .accion-grupo input:focus { outline: none; border-color: #173742; }
+        .accion-grupo { padding: 12px; background: #f8f9fa; border-radius: 10px; border: 1px solid #e9ecef; }
+        .accion-grupo label { font-size: 11px; font-weight: 600; color: #445960; text-transform: uppercase; letter-spacing: 0.3px; display: block; margin-bottom: 6px; }
+        .accion-grupo select, .accion-grupo input[type="text"] { width: 100%; padding: 8px 12px; border: 2px solid #e0e0e0; border-radius: 6px; font-family: 'Poppins', sans-serif; font-size: 13px; background: white; color: #2c3e50; cursor: pointer; }
+        .accion-grupo select:focus, .accion-grupo input:focus { outline: none; border-color: #173742; }
 
-        .btn {
-            padding: 9px 16px; border: none; border-radius: 7px; cursor: pointer;
-            font-family: 'Poppins', sans-serif; font-weight: 600; font-size: 13px;
-            display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-            transition: all 0.25s ease; text-decoration: none; width: 100%;
-        }
+        .btn { padding: 9px 16px; border: none; border-radius: 7px; cursor: pointer; font-family: 'Poppins', sans-serif; font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; transition: all 0.25s ease; text-decoration: none; width: 100%; }
         .btn-primary { background: linear-gradient(135deg, #173742, #1a4a55); color: white; }
         .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(23,55,66,0.3); }
         .btn-success { background: linear-gradient(135deg, #27ae60, #2ecc71); color: white; }
@@ -838,60 +481,29 @@ $prioridades = [
         .btn-warning { background: linear-gradient(135deg, #d68910, #f39c12); color: white; }
         .btn-warning:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(243,156,18,0.3); }
 
-        .btn-reabrir {
-            background: linear-gradient(135deg, #1e8449, #27ae60); color: white;
-            padding: 14px 20px; font-size: 15px; font-weight: 700;
-            border-radius: 10px; box-shadow: 0 4px 15px rgba(39,174,96,0.4);
-            transition: all 0.3s ease;
-        }
+        .btn-reabrir { background: linear-gradient(135deg, #1e8449, #27ae60); color: white; padding: 14px 20px; font-size: 15px; font-weight: 700; border-radius: 10px; box-shadow: 0 4px 15px rgba(39,174,96,0.4); transition: all 0.3s ease; }
         .btn-reabrir:hover { transform: translateY(-3px); box-shadow: 0 6px 20px rgba(39,174,96,0.5); }
 
         .gestores-lista { display: flex; flex-direction: column; gap: 8px; }
-        .gestor-card {
-            display: flex; align-items: center; gap: 10px;
-            padding: 8px 12px; background: #f8f9fa; border-radius: 8px;
-            border-left: 3px solid #3498db;
-        }
+        .gestor-card { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #f8f9fa; border-radius: 8px; border-left: 3px solid #3498db; }
         .gestor-card.principal { border-left-color: #e67e22; background: #fef9e7; }
-        .gestor-avatar {
-            width: 32px; height: 32px; border-radius: 50%;
-            background: linear-gradient(135deg, #173742, #1a4a55); color: white;
-            display: flex; align-items: center; justify-content: center;
-            font-weight: 700; font-size: 12px; flex-shrink: 0;
-        }
+        .gestor-avatar { width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #173742, #1a4a55); color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; flex-shrink: 0; }
         .gestor-card.principal .gestor-avatar { background: linear-gradient(135deg, #d68910, #f39c12); }
         .gestor-info-mini { flex: 1; min-width: 0; }
-        .gestor-info-mini .nombre {
-            font-weight: 600; font-size: 13px; color: #12232b;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
+        .gestor-info-mini .nombre { font-weight: 600; font-size: 13px; color: #12232b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .gestor-info-mini .rol { font-size: 11px; color: #7f8c8d; }
-        .btn-remove-mini {
-            background: transparent; border: none; color: #e74c3c;
-            cursor: pointer; padding: 5px; border-radius: 5px; transition: all 0.2s;
-        }
+        .btn-remove-mini { background: transparent; border: none; color: #e74c3c; cursor: pointer; padding: 5px; border-radius: 5px; transition: all 0.2s; }
         .btn-remove-mini:hover { background: #fadbd8; }
 
-        .timeline {
-            display: flex; flex-direction: column; gap: 12px;
-            max-height: 600px; overflow-y: auto; padding-right: 8px;
-        }
+        .timeline { display: flex; flex-direction: column; gap: 12px; max-height: 600px; overflow-y: auto; padding-right: 8px; }
         .timeline::-webkit-scrollbar { width: 6px; }
         .timeline::-webkit-scrollbar-thumb { background: #b0b0b0; border-radius: 3px; }
 
-        .timeline-item {
-            display: flex; gap: 12px; padding: 12px; border-radius: 10px;
-            background: #f8f9fa; border-left: 3px solid #3498db;
-        }
+        .timeline-item { display: flex; gap: 12px; padding: 12px; border-radius: 10px; background: #f8f9fa; border-left: 3px solid #3498db; }
         .timeline-item.sistema { background: #f0f2f5; border-left-color: #7f8c8d; padding: 8px 12px; }
         .timeline-item.sistema .timeline-icono { background: #7f8c8d; }
 
-        .timeline-icono {
-            width: 34px; height: 34px; border-radius: 50%;
-            background: #3498db; color: white;
-            display: flex; align-items: center; justify-content: center;
-            flex-shrink: 0; font-size: 13px; font-weight: 700;
-        }
+        .timeline-icono { width: 34px; height: 34px; border-radius: 50%; background: #3498db; color: white; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 13px; font-weight: 700; }
         .timeline-icono.sistema-icono { background: #7f8c8d; }
         .timeline-icono.success-icono { background: #27ae60; }
         .timeline-icono.info-icono { background: #3498db; }
@@ -899,89 +511,44 @@ $prioridades = [
         .timeline-icono.danger-icono { background: #e74c3c; }
 
         .timeline-contenido { flex: 1; min-width: 0; }
-        .timeline-header {
-            display: flex; justify-content: space-between; align-items: baseline;
-            gap: 10px; margin-bottom: 4px; flex-wrap: wrap;
-        }
+        .timeline-header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
         .timeline-autor { font-weight: 600; font-size: 12.5px; color: #12232b; }
         .timeline-autor.sistema-autor { color: #7f8c8d; font-style: italic; }
         .timeline-fecha { font-size: 11px; color: #95a5a6; white-space: nowrap; }
-        .timeline-mensaje {
-            font-size: 13px; color: #2c3e50; line-height: 1.5;
-            white-space: pre-wrap; word-break: break-word;
-        }
+        .timeline-mensaje { font-size: 13px; color: #2c3e50; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
         .timeline-item.sistema .timeline-mensaje { font-size: 12.5px; color: #7f8c8d; }
 
         .timeline-adjunto { margin-top: 8px; display: inline-block; }
-        .timeline-adjunto img {
-            max-width: 100%; max-height: 200px; border-radius: 8px;
-            cursor: pointer; border: 1px solid #e0e0e0; transition: transform 0.2s;
-        }
+        .timeline-adjunto img { max-width: 100%; max-height: 200px; border-radius: 8px; cursor: pointer; border: 1px solid #e0e0e0; transition: transform 0.2s; }
         .timeline-adjunto img:hover { transform: scale(1.02); }
-        .timeline-adjunto-pdf {
-            display: inline-flex; align-items: center; gap: 8px;
-            padding: 8px 12px; background: white; border: 1px solid #e0e0e0;
-            border-radius: 8px; text-decoration: none; color: #2c3e50;
-            font-size: 12.5px; transition: all 0.2s;
-        }
+        .timeline-adjunto-pdf { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; background: white; border: 1px solid #e0e0e0; border-radius: 8px; text-decoration: none; color: #2c3e50; font-size: 12.5px; transition: all 0.2s; }
         .timeline-adjunto-pdf:hover { border-color: #e74c3c; background: #fef5f5; }
         .timeline-adjunto-pdf i { color: #e74c3c; font-size: 18px; }
 
-        .form-respuesta {
-            margin-top: 15px; padding: 15px; background: #f8f9fa;
-            border-radius: 10px; border: 1px solid #e9ecef;
-        }
-        .form-respuesta textarea {
-            width: 100%; min-height: 70px; padding: 10px 12px;
-            border: 2px solid #e0e0e0; border-radius: 8px;
-            font-family: 'Poppins', sans-serif; font-size: 13px;
-            resize: vertical; color: #2c3e50;
-        }
-        .form-respuesta textarea:focus {
-            outline: none; border-color: #173742; box-shadow: 0 0 0 3px rgba(23,55,66,0.1);
-        }
-        .form-respuesta-acciones {
-            display: flex; justify-content: space-between; align-items: center;
-            margin-top: 10px; gap: 10px; flex-wrap: wrap;
-        }
-        .archivo-preview {
-            display: flex; align-items: center; gap: 8px;
-            padding: 6px 10px; background: white; border: 1px solid #e0e0e0;
-            border-radius: 6px; font-size: 12px; color: #2c3e50; display: none;
-        }
+        .form-respuesta { margin-top: 15px; padding: 15px; background: #f8f9fa; border-radius: 10px; border: 1px solid #e9ecef; }
+        .form-respuesta textarea { width: 100%; min-height: 70px; padding: 10px 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-family: 'Poppins', sans-serif; font-size: 13px; resize: vertical; color: #2c3e50; }
+        .form-respuesta textarea:focus { outline: none; border-color: #173742; box-shadow: 0 0 0 3px rgba(23,55,66,0.1); }
+        .form-respuesta-acciones { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 10px; flex-wrap: wrap; }
+        .archivo-preview { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: white; border: 1px solid #e0e0e0; border-radius: 6px; font-size: 12px; color: #2c3e50; display: none; }
         .archivo-preview.visible { display: inline-flex; }
-        .archivo-preview button {
-            background: none; border: none; color: #e74c3c; cursor: pointer; padding: 2px;
-        }
+        .archivo-preview button { background: none; border: none; color: #e74c3c; cursor: pointer; padding: 2px; }
 
-        .btn-adjuntar {
-            background: #ecf0f1; color: #2c3e50; padding: 8px 14px;
-            border: none; border-radius: 7px; cursor: pointer; font-size: 13px;
-            font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
-            transition: all 0.2s;
-        }
+        .btn-adjuntar { background: #ecf0f1; color: #2c3e50; padding: 8px 14px; border: none; border-radius: 7px; cursor: pointer; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s; }
         .btn-adjuntar:hover { background: #d5dbdb; }
 
         .empty-info { text-align: center; padding: 25px 15px; color: #7f8c8d; font-size: 13px; }
         .empty-info i { font-size: 32px; color: #d3d3d3; display: block; margin-bottom: 8px; }
 
-        .badge-fecha {
-            padding: 6px 12px; border-radius: 20px; font-size: 11px;
-            font-weight: 600; display: inline-flex; align-items: center;
-            gap: 5px; white-space: nowrap;
-        }
+        .badge-fecha { padding: 6px 12px; border-radius: 20px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
         .badge-fecha.fecha-ok { background: #eafaf1; color: #196f3d; border: 1px solid #27ae60; }
         .badge-fecha.fecha-proxima { background: #fef9e7; color: #7f6000; border: 1px solid #f39c12; }
-        .badge-fecha.fecha-hoy {
-            background: #fadbd8; color: #922b21; border: 1px solid #e74c3c;
-            animation: pulse 2s infinite;
-        }
+        .badge-fecha.fecha-hoy { background: #fadbd8; color: #922b21; border: 1px solid #e74c3c; animation: pulse 2s infinite; }
         .badge-fecha.fecha-vencida { background: #f5b7b1; color: #7b241c; border: 1px solid #c0392b; }
 
-        @keyframes pulse {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.05); }
-        }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+
+        .flatpickr-calendar.inline { box-shadow: none; border: 2px solid #e0e0e0; border-radius: 10px; }
+        .dia-chip { background: #e8f0fe; color: #173742; padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 
         @media (max-width: 768px) {
             .header .container { flex-direction: column; gap: 15px; text-align: center; }
@@ -1032,7 +599,7 @@ $prioridades = [
         <?php
         $estado_info = $estados[$pqrs['estado']] ?? $estados['abierto'];
         $prioridad_info = $prioridades[$pqrs['prioridad']] ?? $prioridades['media'];
-        $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null);
+        $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null, $pqrs['dias_plazo'] ?? null);
         ?>
         <div class="pqrs-header-card estado-<?php echo $pqrs['estado']; ?>">
             <div class="pqrs-titulo">
@@ -1389,12 +956,18 @@ $prioridades = [
                                 </div>
                             <?php endif; ?>
 
+                            <!-- BLOQUE DE FECHA LÍMITE CON CALENDARIO MÚLTIPLE -->
                             <div class="accion-grupo">
                                 <label><i class="fas fa-clock"></i> Fecha límite</label>
                                 
                                 <?php if ($pqrs['fecha_limite']): ?>
                                     <div style="padding: 8px 10px; background: white; border-radius: 6px; margin-bottom: 8px; font-size: 12px; color: #445960;">
                                         📅 Actual: <strong><?php echo date('d/m/Y', strtotime($pqrs['fecha_limite'])); ?></strong>
+                                        <?php if (!empty($pqrs['dias_plazo'])): ?>
+                                            <span style="color: #173742; margin-left: 6px;">
+                                                (<?php echo $pqrs['dias_plazo']; ?> día<?php echo $pqrs['dias_plazo'] > 1 ? 's' : ''; ?>)
+                                            </span>
+                                        <?php endif; ?>
                                         <?php if ($info_limite): ?>
                                             <span style="color: <?php echo $info_limite['estado'] === 'verde' ? '#27ae60' : ($info_limite['estado'] === 'amarillo' ? '#f39c12' : '#e74c3c'); ?>; margin-left: 6px;">
                                                 (<?php echo $info_limite['texto']; ?>)
@@ -1403,30 +976,43 @@ $prioridades = [
                                     </div>
                                 <?php endif; ?>
                                 
-                                <form method="POST">
+                                <form method="POST" id="formFecha">
                                     <input type="hidden" name="action" value="guardar_fecha_limite">
                                     
                                     <div style="display: flex; flex-direction: column; gap: 8px;">
+                                        
                                         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; padding: 6px 8px; background: white; border-radius: 6px; border: 2px solid #e0e0e0;">
-                                            <input type="radio" name="tipo_fecha" value="sin_fecha" <?php echo empty($pqrs['fecha_limite']) ? 'checked' : ''; ?> onchange="toggleFechaInput()">
+                                            <input type="radio" name="tipo_fecha" value="sin_fecha" <?php echo empty($pqrs['fecha_limite']) ? 'checked' : ''; ?> onchange="toggleCalendario()">
                                             <span>Sin fecha límite</span>
                                         </label>
                                         
                                         <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; padding: 6px 8px; background: white; border-radius: 6px; border: 2px solid #e0e0e0;">
-                                            <input type="radio" name="tipo_fecha" value="con_fecha" <?php echo !empty($pqrs['fecha_limite']) ? 'checked' : ''; ?> onchange="toggleFechaInput()">
-                                            <span>Con fecha límite:</span>
+                                            <input type="radio" name="tipo_fecha" value="con_fecha" <?php echo !empty($pqrs['fecha_limite']) ? 'checked' : ''; ?> onchange="toggleCalendario()">
+                                            <span>Seleccionar días en el calendario</span>
                                         </label>
                                         
-                                        <input type="date" 
-                                               name="fecha_limite" 
-                                               id="inputFecha" 
-                                               value="<?php echo htmlspecialchars($pqrs['fecha_limite'] ?? ''); ?>"
-                                               min="<?php echo date('Y-m-d'); ?>"
-                                               style="padding: 8px 12px; border: 2px solid #e0e0e0; border-radius: 6px; font-family: 'Poppins', sans-serif; font-size: 13px; <?php echo empty($pqrs['fecha_limite']) ? 'display: none;' : ''; ?>">
+                                        <div id="contenedorCalendario" style="display: <?php echo !empty($pqrs['fecha_limite']) ? 'block' : 'none'; ?>;">
+                                            <div id="calendarioInline" style="margin: 10px 0; display: flex; justify-content: center;"></div>
+                                            
+                                            <div style="background: linear-gradient(135deg, #173742, #1a4a55); color: white; padding: 12px 18px; border-radius: 10px; text-align: center; margin: 10px 0;">
+                                                <div style="font-size: 11px; color: #8aa8b8; text-transform: uppercase; letter-spacing: 1px;">Días seleccionados</div>
+                                                <div id="contadorDias" style="font-size: 32px; font-weight: 800; color: #ffc107; line-height: 1;">0</div>
+                                                <div id="infoVencimiento" style="font-size: 11px; color: #8aa8b8; margin-top: 4px;">Vence: —</div>
+                                            </div>
+                                            
+                                            <div id="listaDiasSeleccionados" style="display: none; padding: 8px; background: #f8f9fa; border-radius: 8px; margin-bottom: 10px;">
+                                                <div style="font-size: 11px; color: #7f8c8d; font-weight: 600; margin-bottom: 6px;">Días escogidos:</div>
+                                                <div id="diasChips" style="display: flex; flex-wrap: wrap; gap: 4px;"></div>
+                                            </div>
+                                        </div>
+
+                                        <input type="hidden" name="fechas_seleccionadas" id="inputFechas" value="[]">
                                         
-                                        <button type="submit" class="btn btn-primary" style="padding: 8px 12px; font-size: 12px;">
-                                            <i class="fas fa-check"></i> Guardar
+                                        <!-- 🆕 BOTÓN DE GUARDAR SIEMPRE VISIBLE -->
+                                        <button type="submit" class="btn btn-primary" style="padding: 8px 12px; font-size: 12px; width: 100%; margin-top: 5px;">
+                                            <i class="fas fa-check"></i> Guardar Fecha Límite
                                         </button>
+                                        
                                     </div>
                                 </form>
                             </div>
@@ -1448,11 +1034,16 @@ $prioridades = [
                                                 <span>Con nueva fecha:</span>
                                             </label>
                                             
-                                            <input type="date" 
-                                                   name="fecha_limite" 
-                                                   id="inputFechaDevolver"
-                                                   min="<?php echo date('Y-m-d'); ?>"
-                                                   style="padding: 8px 12px; border: 2px solid #e0e0e0; border-radius: 6px; font-family: 'Poppins', sans-serif; font-size: 13px; display: none;">
+                                            <div id="contenedorCalendarioDevolver" style="display: none;">
+                                                <div id="calendarioInlineDevolver" style="margin: 10px 0; display: flex; justify-content: center;"></div>
+                                                
+                                                <div style="background: linear-gradient(135deg, #d68910, #f39c12); color: white; padding: 10px 15px; border-radius: 10px; text-align: center; margin: 10px 0;">
+                                                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 1px;">Días seleccionados</div>
+                                                    <div id="contadorDiasDevolver" style="font-size: 26px; font-weight: 800; line-height: 1;">0</div>
+                                                </div>
+                                                
+                                                <input type="hidden" name="fechas_seleccionadas" id="inputFechasDevolver" value="[]">
+                                            </div>
                                             
                                             <button type="submit" class="btn btn-warning" style="padding: 8px 12px; font-size: 12px;">
                                                 <i class="fas fa-undo"></i> Devolver a En Proceso
@@ -1462,12 +1053,29 @@ $prioridades = [
                                 </div>
                             <?php endif; ?>
 
-                            <form method="POST" onsubmit="return confirm('¿Cerrar esta PQRS? Una vez cerrada no podrás editarla sin reabrirla.');">
-                                <input type="hidden" name="action" value="cerrar">
-                                <button type="submit" class="btn btn-success">
-                                    <i class="fas fa-check-circle"></i> Cerrar PQRS
+                            <!-- 🆕 FORMULARIO DE CERRAR PQRS (CON MODAL) -->
+                            <div style="margin-top: 10px; border-top: 1px dashed #ccc; padding-top: 10px; display: flex; justify-content: center;">
+                                <button type="button" class="btn btn-success" style="width: 100%; display: flex; justify-content: center; align-items: center; gap: 8px;" onclick="abrirModalCerrar()">
+                                    <i class="fas fa-check-circle"></i> Cerrar PQRS definitivamente
                                 </button>
-                            </form>
+                            </div>
+
+                            <!-- MODAL DE CONFIRMACIÓN PARA CERRAR PQRS -->
+                            <div class="modal-overlay" id="modalCerrar" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center; backdrop-filter: blur(3px);">
+                                <div class="modal-box" style="background: white; border-radius: 12px; padding: 30px; max-width: 400px; width: 90%; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.2); animation: slideDown 0.3s ease;">
+                                    <div class="modal-icon" style="font-size: 50px; color: #e67e22; margin-bottom: 15px;"><i class="fas fa-exclamation-triangle"></i></div>
+                                    <h3 style="font-size: 20px; color: #12232b; margin-bottom: 10px;">¿Cerrar esta PQRS?</h3>
+                                    <p style="font-size: 14px; color: #7f8c8d; margin-bottom: 25px; line-height: 1.5;">Al cerrar el ticket, ya no podrás editarlo ni comentar en él a menos que lo reabras.</p>
+                                    
+                                    <form method="POST" action="">
+                                        <input type="hidden" name="action" value="cerrar">
+                                        <div class="modal-actions" style="display: flex; gap: 10px; justify-content: center;">
+                                            <button type="button" class="btn-modal btn-cancelar" onclick="cerrarModalCerrar()" style="background: #e2e6ea; color: #2c3e50; padding: 12px 24px; border-radius: 8px; border: none; cursor: pointer; font-family: 'Poppins', sans-serif; font-weight: 600; font-size: 14px;">Cancelar</button>
+                                            <button type="submit" class="btn-modal btn-confirmar" style="background: #27ae60; color: white; padding: 12px 24px; border-radius: 8px; border: none; cursor: pointer; font-family: 'Poppins', sans-serif; font-weight: 600; font-size: 14px;">Sí, cerrar</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
 
                         <?php endif; ?>
 
@@ -1491,6 +1099,12 @@ $prioridades = [
                                 <?php echo $pqrs['fecha_cierre'] 
                                     ? date('d/m/Y H:i', strtotime($pqrs['fecha_cierre'])) 
                                     : '—'; ?>
+                            </div>
+                        </div>
+                        <div class="dato-item">
+                            <div class="dato-label">Días de plazo</div>
+                            <div class="dato-valor">
+                                <?php echo !empty($pqrs['dias_plazo']) ? $pqrs['dias_plazo'] . ' día(s)' : '—'; ?>
                             </div>
                         </div>
                         <div class="dato-item">
@@ -1593,27 +1207,6 @@ $prioridades = [
                 });
             }
 
-            window.toggleFechaInput = function() {
-                const input = document.getElementById('inputFecha');
-                const form = input ? input.closest('form') : null;
-                if (!form) return;
-                
-                const tipo = form.querySelector('input[name="tipo_fecha"]:checked');
-                if (input && tipo) {
-                    input.style.display = tipo.value === 'con_fecha' ? 'block' : 'none';
-                }
-            };
-            
-            window.toggleFechaDevolver = function() {
-                const form = document.getElementById('formDevolver');
-                if (!form) return;
-                const tipo = form.querySelector('input[name="tipo_fecha"]:checked');
-                const input = document.getElementById('inputFechaDevolver');
-                if (input && tipo) {
-                    input.style.display = tipo.value === 'con_fecha' ? 'block' : 'none';
-                }
-            };
-
             if (textareaMensaje) {
                 textareaMensaje.keydown = null;
                 textareaMensaje.addEventListener('keydown', function(e) {
@@ -1621,6 +1214,150 @@ $prioridades = [
                         e.preventDefault();
                         const form = document.getElementById('formComentario');
                         if (form) form.submit();
+                    }
+                });
+            }
+
+            // ============================================
+            // CALENDARIO MÚLTIPLE PRINCIPAL
+            // ============================================
+            let fechasSeleccionadas = [];
+            let flatpickrInstance = null;
+
+            window.toggleCalendario = function() {
+                const radios = document.getElementsByName('tipo_fecha');
+                let tipo = 'sin_fecha';
+                for (const radio of radios) {
+                    if (radio.checked) { tipo = radio.value; break; }
+                }
+                
+                const contenedor = document.getElementById('contenedorCalendario');
+                if (contenedor) {
+                    contenedor.style.display = tipo === 'con_fecha' ? 'block' : 'none';
+                }
+            };
+
+            const contenedorCal = document.getElementById('contenedorCalendario');
+            if (contenedorCal) {
+                flatpickrInstance = flatpickr("#calendarioInline", {
+                    inline: true,
+                    mode: "multiple",
+                    dateFormat: "Y-m-d",
+                    minDate: "today",
+                    locale: "es",
+                    onChange: function(selectedDates, dateStr, instance) {
+                        fechasSeleccionadas = selectedDates.map(d => {
+                            const year = d.getFullYear();
+                            const month = String(d.getMonth() + 1).padStart(2, '0');
+                            const day = String(d.getDate()).padStart(2, '0');
+                            return `${year}-${month}-${day}`;
+                        });
+                        actualizarContador();
+                    }
+                });
+                
+                const fechaActual = "<?php echo !empty($pqrs['fecha_limite']) ? date('Y-m-d', strtotime($pqrs['fecha_limite'])) : ''; ?>";
+                if (fechaActual) {
+                    flatpickrInstance.setDate(fechaActual, false);
+                    fechasSeleccionadas = [fechaActual];
+                    actualizarContador();
+                }
+            }
+
+            function actualizarContador() {
+                const contador = document.getElementById('contadorDias');
+                const infoVenc = document.getElementById('infoVencimiento');
+                const lista = document.getElementById('listaDiasSeleccionados');
+                const chips = document.getElementById('diasChips');
+                const inputFechas = document.getElementById('inputFechas');
+                
+                if (!contador) return;
+                
+                const total = fechasSeleccionadas.length;
+                contador.textContent = total;
+                
+                if (total > 0) {
+                    const ordenadas = [...fechasSeleccionadas].sort();
+                    const ultima = ordenadas[ordenadas.length - 1];
+                    const [y, m, d] = ultima.split('-');
+                    infoVenc.textContent = 'Vence: ' + d + '/' + m + '/' + y;
+                    
+                    lista.style.display = 'block';
+                    chips.innerHTML = ordenadas.map(f => {
+                        const [y, m, d] = f.split('-');
+                        return `<span class="dia-chip"><i class="fas fa-calendar-day"></i> ${d}/${m}/${y}</span>`;
+                    }).join('');
+                    
+                    inputFechas.value = JSON.stringify(ordenadas);
+                } else {
+                    infoVenc.textContent = 'Vence: —';
+                    lista.style.display = 'none';
+                    chips.innerHTML = '';
+                    inputFechas.value = '[]';
+                }
+            }
+
+            // ============================================
+            // CALENDARIO MÚLTIPLE PARA DEVOLVER
+            // ============================================
+            let fechasDevolver = [];
+            let flatpickrDevolver = null;
+
+            window.toggleFechaDevolver = function() {
+                const form = document.getElementById('formDevolver');
+                if (!form) return;
+                const tipo = form.querySelector('input[name="tipo_fecha"]:checked');
+                const contenedor = document.getElementById('contenedorCalendarioDevolver');
+                if (contenedor && tipo) {
+                    contenedor.style.display = tipo.value === 'con_fecha' ? 'block' : 'none';
+                }
+            };
+
+            const contenedorDev = document.getElementById('contenedorCalendarioDevolver');
+            if (contenedorDev) {
+                flatpickrDevolver = flatpickr("#calendarioInlineDevolver", {
+                    inline: true,
+                    mode: "multiple",
+                    dateFormat: "Y-m-d",
+                    minDate: "today",
+                    locale: "es",
+                    onChange: function(selectedDates, dateStr, instance) {
+                        fechasDevolver = selectedDates.map(d => {
+                            const year = d.getFullYear();
+                            const month = String(d.getMonth() + 1).padStart(2, '0');
+                            const day = String(d.getDate()).padStart(2, '0');
+                            return `${year}-${month}-${day}`;
+                        });
+                        
+                        const contadorDev = document.getElementById('contadorDiasDevolver');
+                        if (contadorDev) contadorDev.textContent = fechasDevolver.length;
+                        
+                        const inputFechasDev = document.getElementById('inputFechasDevolver');
+                        if (inputFechasDev) {
+                            const ordenadas = [...fechasDevolver].sort();
+                            inputFechasDev.value = JSON.stringify(ordenadas);
+                        }
+                    }
+                });
+            }
+            
+            // ============================================
+            // 🆕 MODAL PARA CERRAR PQRS
+            // ============================================
+            window.abrirModalCerrar = function() {
+                document.getElementById('modalCerrar').style.display = 'flex';
+            };
+
+            window.cerrarModalCerrar = function() {
+                document.getElementById('modalCerrar').style.display = 'none';
+            };
+
+            // Cerrar el modal si se hace clic fuera de la caja
+            const modalCerrar = document.getElementById('modalCerrar');
+            if (modalCerrar) {
+                modalCerrar.addEventListener('click', function(e) {
+                    if (e.target === this) {
+                        cerrarModalCerrar();
                     }
                 });
             }

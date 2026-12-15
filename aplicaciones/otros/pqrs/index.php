@@ -93,7 +93,8 @@ $estados = [
 // ============================================
 $filtro_estado        = $_GET['estado']        ?? '';
 $filtro_tipo          = $_GET['tipo']          ?? '';
-$filtro_sede          = $_GET['sede']          ?? ''; // 🆕
+$filtro_sede          = $_GET['sede']          ?? '';
+$filtro_dias_plazo    = $_GET['dias_plazo']    ?? ''; // 🆕
 $filtro_fecha         = $_GET['fecha']         ?? 'todos';
 $filtro_fecha_desde   = $_GET['fecha_desde']   ?? '';
 $filtro_fecha_hasta   = $_GET['fecha_hasta']   ?? '';
@@ -130,10 +131,16 @@ if (!empty($filtro_placa)) {
     $params[] = '%' . $filtro_placa . '%';
 }
 
-// 🆕 Filtro por sede
+// Filtro por sede
 if (!empty($filtro_sede)) {
     $where[] = "p.ciudad_concesionario = ?";
     $params[] = $filtro_sede;
+}
+
+// 🆕 Filtro por días de plazo
+if ($filtro_dias_plazo !== '' && is_numeric($filtro_dias_plazo)) {
+    $where[] = "p.dias_plazo = ?";
+    $params[] = (int)$filtro_dias_plazo;
 }
 
 // Filtro por estado
@@ -241,6 +248,19 @@ $stmt_sedes = $pdo->query("
 $sedes_filtro = $stmt_sedes->fetchAll(PDO::FETCH_COLUMN);
 
 // ============================================
+// 9.1. DÍAS DE PLAZO DISPONIBLES 🆕
+// ============================================
+$stmt_dias = $pdo->prepare("
+    SELECT DISTINCT p.dias_plazo
+    FROM pqrs p
+    WHERE (p.gestor_principal_id = ? OR p.id IN (SELECT pqrs_id FROM pqrs_gestores WHERE usuario_id = ?))
+      AND p.dias_plazo IS NOT NULL
+    ORDER BY p.dias_plazo ASC
+");
+$stmt_dias->execute([$usuario_id, $usuario_id]);
+$dias_plazo_filtro = $stmt_dias->fetchAll(PDO::FETCH_COLUMN);
+
+// ============================================
 // 10. OBTENER PQRS PAGINADAS
 // ============================================
 $sql = "SELECT 
@@ -294,9 +314,10 @@ if (isset($_SESSION['error'])) {
     unset($_SESSION['error']);
 }
 
-// ¿Hay filtros activos? (incluye sede)
+// ¿Hay filtros activos? (incluye sede y días de plazo)
 $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo) 
-    || !empty($filtro_sede) // 🆕
+    || !empty($filtro_sede)
+    || ($filtro_dias_plazo !== '' && is_numeric($filtro_dias_plazo)) // 🆕
     || ($filtro_fecha !== 'todos' && !empty($filtro_fecha))
     || !empty($filtro_busqueda)
     || !empty($filtro_buscar_codigo)
@@ -528,7 +549,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                         </div>
                     </div>
 
-                    <!-- Fila 1: Búsqueda general, Estado, Tipo, Sede -->
+                    <!-- Fila 1: Búsqueda general, Estado, Tipo, Sede, Días de plazo -->
                     <div class="filtros-fila">
                         <div class="filtro-grupo">
                             <label><i class="fas fa-search"></i> Buscar</label>
@@ -553,7 +574,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <!-- 🆕 FILTRO POR SEDE -->
+                        <!-- FILTRO POR SEDE -->
                         <div class="filtro-grupo">
                             <label><i class="fas fa-map-marker-alt"></i> Sede</label>
                             <select name="sede">
@@ -561,6 +582,18 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                                 <?php foreach ($sedes_filtro as $s): ?>
                                     <option value="<?php echo htmlspecialchars($s); ?>" <?php echo $filtro_sede == $s ? 'selected' : ''; ?>>
                                         <?php echo htmlspecialchars($s); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <!-- 🆕 FILTRO POR DÍAS DE PLAZO -->
+                        <div class="filtro-grupo">
+                            <label><i class="fas fa-hourglass-half"></i> Días de plazo</label>
+                            <select name="dias_plazo">
+                                <option value="">Todos</option>
+                                <?php foreach ($dias_plazo_filtro as $dp): ?>
+                                    <option value="<?php echo (int)$dp; ?>" <?php echo ($filtro_dias_plazo !== '' && (int)$filtro_dias_plazo === (int)$dp) ? 'selected' : ''; ?>>
+                                        <?php echo (int)$dp; ?> días
                                     </option>
                                 <?php endforeach; ?>
                             </select>
@@ -617,9 +650,12 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
             if (!empty($filtro_placa)) {
                 $chips_activos[] = ['icono' => 'fa-car','label' => 'Placa: ' . $filtro_placa,'url'   => '?' . http_build_query(array_diff_key($_GET, ['placa' => '', 'pagina' => '']))];
             }
-            // 🆕 Chip de Sede
             if (!empty($filtro_sede)) {
                 $chips_activos[] = ['icono' => 'fa-map-marker-alt','label' => 'Sede: ' . $filtro_sede,'url'   => '?' . http_build_query(array_diff_key($_GET, ['sede' => '', 'pagina' => '']))];
+            }
+            // 🆕 Chip de Días de plazo
+            if ($filtro_dias_plazo !== '' && is_numeric($filtro_dias_plazo)) {
+                $chips_activos[] = ['icono' => 'fa-hourglass-half','label' => 'Plazo: ' . (int)$filtro_dias_plazo . ' días','url'   => '?' . http_build_query(array_diff_key($_GET, ['dias_plazo' => '', 'pagina' => '']))];
             }
             if (!empty($filtro_busqueda)) {
                 $chips_activos[] = ['icono' => 'fa-search','label' => 'Buscar: "' . $filtro_busqueda . '"','url'   => '?' . http_build_query(array_diff_key($_GET, ['q' => '', 'pagina' => '']))];
@@ -667,7 +703,7 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                                 <div class="pqrs-header">
                                     <span class="pqrs-codigo"><?php echo htmlspecialchars($pqrs['codigo']); ?></span>
                                     <span class="pqrs-asunto"><?php echo htmlspecialchars($pqrs['asunto']); ?></span>
-                                    <?php $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null); ?>
+                                    <?php $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null, $pqrs['dias_plazo'] ?? null); ?>
                                     <?php if ($info_limite): ?>
                                         <span class="badge-fecha <?php echo $info_limite['clase']; ?>">
                                             <i class="fas fa-clock"></i> <?php echo $info_limite['texto']; ?>
@@ -682,7 +718,6 @@ $hay_filtros_activos = !empty($filtro_estado) || !empty($filtro_tipo)
                                     <?php endif; ?>
 
                                     <?php if (!empty($pqrs['ciudad_concesionario'])): ?>
-                                        <!-- 🆕 Mostrar sede si tiene -->
                                         <span class="sede-info"><i class="fas fa-map-marker-alt"></i> <?php echo htmlspecialchars($pqrs['ciudad_concesionario']); ?></span>
                                     <?php endif; ?>
 

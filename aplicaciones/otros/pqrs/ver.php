@@ -20,11 +20,6 @@ $usuario_id  = (int)$_SESSION['usuario_id'];
 // ============================================
 // ✅ CONTROL DE ACCESO
 // ============================================
-// Admin (1)                          → al panel admin
-// Supervisor (2) CON permiso PQRS    → al panel admin
-// Supervisor (2) SIN permiso PQRS    → SE QUEDA AQUÍ como gestor
-// Rol 3                              → SE QUEDA AQUÍ como gestor
-
 $es_supervisor_de_pqrs = false;
 
 if ($rol_usuario === 1) {
@@ -46,14 +41,12 @@ if ($rol_usuario === 1) {
     }
 }
 
-// Solo los supervisores reales de PQRS van al panel admin
 if ($es_supervisor_de_pqrs) {
     $id_redir = intval($_GET['id'] ?? 0);
     header('Location: ../../../admin/pqrs/ver.php?id=' . $id_redir);
     exit();
 }
 
-// Los demás (rol 3 y supervisor SIN permiso PQRS) siguen aquí como gestores
 $usuario = obtenerUsuario();
 $nombre_usuario = $usuario['nombre_completo'];
 
@@ -151,9 +144,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     try {
-        // ----------------------------------------
-        // ENVIAR COMENTARIO
-        // ----------------------------------------
         if ($action === 'comentar') {
             $texto = trim($_POST['mensaje'] ?? '');
             $archivo_info = null;
@@ -216,9 +206,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
         
-        // ----------------------------------------
-        // CAMBIAR ESTADO
-        // ----------------------------------------
         elseif ($action === 'cambiar_estado') {
             $nuevo_estado = $_POST['nuevo_estado'] ?? '';
             
@@ -247,9 +234,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
         
-        // ----------------------------------------
-        // AGREGAR COLABORADOR
-        // ----------------------------------------
         elseif ($action === 'agregar_colaborador') {
             
             if (!$es_gestor_principal) {
@@ -318,9 +302,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
         
-        // ----------------------------------------
-        // QUITAR COLABORADOR
-        // ----------------------------------------
         elseif ($action === 'quitar_colaborador') {
             
             if (!$es_gestor_principal) {
@@ -366,9 +347,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
         
-        // ----------------------------------------
-        // Acción desconocida
-        // ----------------------------------------
         else {
             $_SESSION['error'] = "❌ Acción no permitida";
             header("Location: ver.php?id=$pqrs_id");
@@ -498,6 +476,9 @@ $prioridades = [
     'media' => ['texto' => 'Media', 'clase' => 'prio-media', 'icono' => 'fa-minus-circle'],
     'baja'  => ['texto' => 'Baja',  'clase' => 'prio-baja',  'icono' => 'fa-arrow-down']
 ];
+
+// 🆕 Info de fecha límite + días de plazo (para el badge de la cabecera)
+$info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null, $pqrs['dias_plazo'] ?? null);
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -566,7 +547,7 @@ $prioridades = [
         }
         .pqrs-titulo .asunto { font-size: 14px; color: #7f8c8d; font-weight: 400; }
 
-        .pqrs-header-badges { display: flex; gap: 10px; flex-wrap: wrap; }
+        .pqrs-header-badges { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
         .badge-estado {
             padding: 6px 15px; border-radius: 20px; font-size: 12px; font-weight: 600;
@@ -584,6 +565,14 @@ $prioridades = [
         .prio-alta { background: #fadbd8; color: #922b21; border: 1px solid #e74c3c; }
         .prio-media { background: #fef9e7; color: #7f6000; border: 1px solid #f39c12; }
         .prio-baja { background: #eafaf1; color: #196f3d; border: 1px solid #27ae60; }
+
+        /* 🆕 BADGE FECHA LÍMITE (mismos estilos que index.php) */
+        .badge-fecha { display: inline-flex; align-items: center; gap: 5px; padding: 6px 13px; border-radius: 20px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+        .badge-fecha.fecha-ok { background: #eafaf1; color: #196f3d; border: 1px solid #27ae60; }
+        .badge-fecha.fecha-proxima { background: #fef9e7; color: #7f6000; border: 1px solid #f39c12; }
+        .badge-fecha.fecha-hoy { background: #fadbd8; color: #922b21; border: 1px solid #e74c3c; animation: pulse 2s infinite; }
+        .badge-fecha.fecha-vencida { background: #f5b7b1; color: #7b241c; border: 1px solid #c0392b; }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
 
         .pqrs-grid { display: grid; grid-template-columns: 1fr 380px; gap: 20px; margin-bottom: 20px; }
         @media (max-width: 1024px) { .pqrs-grid { grid-template-columns: 1fr; } }
@@ -871,6 +860,11 @@ $prioridades = [
                     <i class="fas <?php echo $prioridad_info['icono']; ?>"></i>
                     <?php echo $prioridad_info['texto']; ?>
                 </span>
+                <?php if ($info_limite): ?>
+                    <span class="badge-fecha <?php echo $info_limite['clase']; ?>">
+                        <i class="fas fa-clock"></i> <?php echo htmlspecialchars($info_limite['texto']); ?>
+                    </span>
+                <?php endif; ?>
             </div>
         </div>
 

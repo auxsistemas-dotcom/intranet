@@ -3,15 +3,39 @@
 require_once '../../includes/config.php';
 require_once '../../includes/auth_check.php';
 
+// ✅ VERIFICAR ACCESO
 if (!isset($_SESSION['usuario_id'])) {
-    header('Location: ../../login.php');
+    header('Location: ../login.php');
     exit();
 }
 
-$rol_usuario = (int)($_SESSION['rol'] ?? 3);
-if ($rol_usuario !== 1 && $rol_usuario !== 2) {
-    $_SESSION['error'] = "❌ No tienes permiso para gestionar tickets.";
-    header('Location: ../../index.php');
+$rol_usuario = $_SESSION['rol'] ?? 3;
+$usuario_id = $_SESSION['usuario_id'];
+
+// Admin: acceso total
+if ($rol_usuario == 1) {
+    // Tiene acceso
+} 
+// Supervisor: verificar permiso
+elseif ($rol_usuario == 2) {
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*) as tiene_permiso 
+        FROM permisos_usuarios pu
+        JOIN modulos m ON pu.modulo_id = m.id
+        WHERE pu.usuario_id = ? AND m.nombre = 'comercial' AND m.activo = 1
+    ");
+    $stmt->execute([$usuario_id]);
+    $permiso = $stmt->fetch(PDO::FETCH_ASSOC);
+    
+    if (!$permiso || $permiso['tiene_permiso'] == 0) {
+        $_SESSION['error'] = "❌ No tienes permiso para acceder al módulo Comercial";
+        header('Location: ../index.php');
+        exit();
+    }
+} 
+// Usuario normal: sin acceso
+else {
+    header('Location: ../index.php');
     exit();
 }
 

@@ -474,47 +474,53 @@ function aplicarVencimientosPendientes($pdo) {
 // ============================================
 // 12. CALCULAR DÍAS RESTANTES PARA UNA PQRS
 // ============================================
-function infoFechaFimite($fecha_limite) {
+function infoFechaFimite($fecha_limite, $dias_plazo = null) {
     if (empty($fecha_limite)) return null;
     
     $hoy = new DateTime('today');
     $limite = new DateTime($fecha_limite);
     $diff = $hoy->diff($limite);
-    $dias = (int) $diff->format('%r%a');
+    $dias_calendario = (int) $diff->format('%r%a');
     
-    if ($dias < 0) {
+    // 🆕 Usamos el dias_plazo que seleccionó el admin si existe
+    $dias_mostrar = ($dias_plazo !== null && $dias_plazo > 0) 
+        ? (int)$dias_plazo 
+        : $dias_calendario;
+    
+    // El color lo sacamos de los días calendario reales (para el semáforo)
+    if ($dias_calendario < 0) {
         return [
-            'dias'   => $dias,
+            'dias'   => $dias_mostrar,
             'estado' => 'vencido',
-            'texto'  => 'Vencida hace ' . abs($dias) . ' día' . (abs($dias) != 1 ? 's' : ''),
+            'texto'  => 'Vencida hace ' . abs($dias_calendario) . ' día' . (abs($dias_calendario) != 1 ? 's' : ''),
             'clase'  => 'fecha-vencida'
         ];
-    } elseif ($dias == 0) {
+    } elseif ($dias_calendario == 0) {
         return [
-            'dias'   => 0,
+            'dias'   => $dias_mostrar,
             'estado' => 'rojo',
             'texto'  => 'Vence hoy',
             'clase'  => 'fecha-hoy'
         ];
-    } elseif ($dias == 1) {
+    } elseif ($dias_calendario == 1) {
         return [
-            'dias'   => 1,
+            'dias'   => $dias_mostrar,
             'estado' => 'amarillo',
-            'texto'  => 'Vence mañana',
+            'texto'  => "Plazo: {$dias_mostrar} día" . ($dias_mostrar != 1 ? 's' : '') . " · Vence mañana",
             'clase'  => 'fecha-proxima'
         ];
-    } elseif ($dias <= 2) {
+    } elseif ($dias_calendario <= 2) {
         return [
-            'dias'   => $dias,
+            'dias'   => $dias_mostrar,
             'estado' => 'amarillo',
-            'texto'  => "Vence en {$dias} días",
+            'texto'  => "Plazo: {$dias_mostrar} día" . ($dias_mostrar != 1 ? 's' : ''),
             'clase'  => 'fecha-proxima'
         ];
     } else {
         return [
-            'dias'   => $dias,
+            'dias'   => $dias_mostrar,
             'estado' => 'verde',
-            'texto'  => "Vence en {$dias} días",
+            'texto'  => "Plazo: {$dias_mostrar} día" . ($dias_mostrar != 1 ? 's' : ''),
             'clase'  => 'fecha-ok'
         ];
     }

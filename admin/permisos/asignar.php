@@ -59,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $modulos_seleccionados = $_POST['modulos'];
             
             foreach ($modulos_seleccionados as $modulo_id) {
-                $stmt_insert = $pdo->prepare("INSERT INTO permisos_usuarios (usuario_id, modulo_id) VALUES (?, ?)");
+                $stmt_insert = $pdo->prepare("INSERT INTO permisos_usuarios (usuario_id, modulo_id, fecha_asignacion) VALUES (?, ?, NOW())");
                 $stmt_insert->execute([$id_usuario, $modulo_id]);
             }
             $mensaje = "✅ Permisos actualizados correctamente";

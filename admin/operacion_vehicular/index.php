@@ -3,15 +3,38 @@
 require_once '../../includes/config.php';
 require_once '../../includes/auth_check.php';
 
-// ✅ VERIFICAR ACCESO: Admin (1) y Supervisor (2)
+// ✅ VERIFICAR ACCESO
 if (!isset($_SESSION['usuario_id'])) {
-    header('Location: ../../login.php');
+    header('Location: ../login.php');
     exit();
 }
 
 $rol_usuario = $_SESSION['rol'] ?? 3;
-if ($rol_usuario != 1 && $rol_usuario != 2) {
-    $_SESSION['error'] = "❌ No tienes permiso para acceder a Operación Vehicular";
+$usuario_id = $_SESSION['usuario_id'];
+
+// Admin: acceso total
+if ($rol_usuario == 1) {
+    // Tiene acceso
+} 
+// Supervisor: verificar permiso
+elseif ($rol_usuario == 2) {
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*) as tiene_permiso 
+        FROM permisos_usuarios pu
+        JOIN modulos m ON pu.modulo_id = m.id
+        WHERE pu.usuario_id = ? AND m.nombre = 'Operación Vehicular' AND m.activo = 1
+    ");
+    $stmt->execute([$usuario_id]);
+    $permiso = $stmt->fetch(PDO::FETCH_ASSOC);
+    
+    if (!$permiso || $permiso['tiene_permiso'] == 0) {
+        $_SESSION['error'] = "❌ No tienes permiso para acceder al módulo Operación Vehicular";
+        header('Location: ../index.php');
+        exit();
+    }
+} 
+// Usuario normal: sin acceso
+else {
     header('Location: ../index.php');
     exit();
 }
@@ -72,7 +95,6 @@ $stmt = $pdo->query("
 $total_documentos_alerta = $stmt->fetchColumn();
 
 // ✅ NUEVO KPI: Vehículos con mantenimiento vencido
-// = fecha_ultimo_mantenimiento + 6 meses < HOY (o NULL = sin registro)
 $stmt = $pdo->query("
     SELECT COUNT(*) FROM ope_vehiculos 
     WHERE activo = 1 
@@ -230,7 +252,6 @@ function calcularEstadoVencimiento($documentos, $campo_categoria = 'categoria') 
 
 // ============================================
 // ✅ NUEVA FUNCIÓN: Estado del mantenimiento
-// Regla: cada 6 meses desde fecha_ultimo_mantenimiento
 // ============================================
 function calcularEstadoMantenimiento($fecha_ultimo_mantenimiento) {
     if (empty($fecha_ultimo_mantenimiento)) {
@@ -337,7 +358,6 @@ function etiquetaModalidadVh($modalidad) {
             padding-left: 2px;
         }
         
-        /* ========== BOTONES HEADER ========== */
         .header-botones {
             display: flex;
             gap: 10px;
@@ -619,7 +639,6 @@ function etiquetaModalidadVh($modalidad) {
             transform: translateY(-2px);
         }
         
-        /* ========== SELECT FILTRO ESTADO ========== */
         .filtro-estado-select {
             padding: 10px 14px;
             border: 2px solid #d3d3d3;
@@ -713,7 +732,6 @@ function etiquetaModalidadVh($modalidad) {
         .item-card.vencido { border-left-color: #e74c3c; }
         .item-card.sin-datos { border-left-color: #bdc3c7; }
         
-        /* ✅ Inactivo: opacidad reducida */
         .item-card.inactivo {
             opacity: 0.65;
             background: #f0f0f0;
@@ -771,7 +789,6 @@ function etiquetaModalidadVh($modalidad) {
         .item-estado.vencido { background: #fadbd8; color: #922b21; }
         .item-estado.sin-datos { background: #ecf0f1; color: #7f8c8d; }
         
-        /* ✅ NUEVO: Badge de mantenimiento */
         .item-mantenimiento {
             display: inline-block;
             padding: 3px 10px;
@@ -827,7 +844,6 @@ function etiquetaModalidadVh($modalidad) {
         
         .empty-state p { font-size: 13px; margin-bottom: 15px; }
         
-        /* ========== MODAL ELIMINAR CONDUCTOR ========== */
         .modal-overlay {
             position: fixed;
             top: 0; left: 0;
@@ -1015,7 +1031,6 @@ function etiquetaModalidadVh($modalidad) {
             </div>
         </div>
         
-        <!-- ✅ NUEVO KPI: Mantenimiento vencido -->
         <div class="kpi-card">
             <div class="kpi-icon warning">
                 <i class="fas fa-tools"></i>
@@ -1333,74 +1348,67 @@ function etiquetaModalidadVh($modalidad) {
 </div>
 
 <script>
-// ============================================
-// TOGGLE BÚSQUEDA
-// ============================================
-function toggleBusqueda(tipo) {
-    if (tipo === 'conductor') {
-        const wrapper = document.getElementById('buscadorConductor');
-        const btn = document.querySelector('.btn-buscar-toggle');
-        
-        if (wrapper.classList.contains('abierto')) {
-            wrapper.classList.remove('abierto');
-            btn.classList.remove('activo');
-        } else {
-            wrapper.classList.add('abierto');
-            btn.classList.add('activo');
-            setTimeout(() => wrapper.querySelector('input').focus(), 100);
-        }
-    } else if (tipo === 'vehiculo') {
-        const wrapper = document.getElementById('buscadorVehiculo');
-        const btn = wrapper.closest('.columna').querySelector('.btn-buscar-toggle');
-        
-        if (wrapper.classList.contains('abierto')) {
-            wrapper.classList.remove('abierto');
-            btn.classList.remove('activo');
-        } else {
-            wrapper.classList.add('abierto');
-            btn.classList.add('activo');
-            setTimeout(() => wrapper.querySelector('input').focus(), 100);
+    function toggleBusqueda(tipo) {
+        if (tipo === 'conductor') {
+            const wrapper = document.getElementById('buscadorConductor');
+            const btn = document.querySelector('.btn-buscar-toggle');
+            
+            if (wrapper.classList.contains('abierto')) {
+                wrapper.classList.remove('abierto');
+                btn.classList.remove('activo');
+            } else {
+                wrapper.classList.add('abierto');
+                btn.classList.add('activo');
+                setTimeout(() => wrapper.querySelector('input').focus(), 100);
+            }
+        } else if (tipo === 'vehiculo') {
+            const wrapper = document.getElementById('buscadorVehiculo');
+            const btn = wrapper.closest('.columna').querySelector('.btn-buscar-toggle');
+            
+            if (wrapper.classList.contains('abierto')) {
+                wrapper.classList.remove('abierto');
+                btn.classList.remove('activo');
+            } else {
+                wrapper.classList.add('abierto');
+                btn.classList.add('activo');
+                setTimeout(() => wrapper.querySelector('input').focus(), 100);
+            }
         }
     }
-}
 
-// ============================================
-// MODAL ELIMINAR CONDUCTOR
-// ============================================
-function abrirModalConductor(id, nombre) {
-    const modal = document.getElementById('modalEliminarConductor');
-    const modalNombre = document.getElementById('modalNombreConductor');
-    const modalBtnEliminar = document.getElementById('modalBtnEliminarConductor');
-    
-    modalNombre.textContent = nombre;
-    modalBtnEliminar.href = '?eliminar_conductor=' + id;
-    
-    modal.classList.add('active');
-}
-
-function cerrarModalConductor() {
-    document.getElementById('modalEliminarConductor').classList.remove('active');
-}
-
-document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') cerrarModalConductor();
-});
-
-document.addEventListener('click', function(e) {
-    const modal = document.getElementById('modalEliminarConductor');
-    if (e.target === modal) cerrarModalConductor();
-});
-
-// Auto-ocultar mensaje de éxito
-document.addEventListener('DOMContentLoaded', function() {
-    const msgExito = document.getElementById('msgExito');
-    if (msgExito) {
-        setTimeout(function() {
-            msgExito.style.opacity = '0';
-            setTimeout(function() { msgExito.style.display = 'none'; }, 500);
-        }, 2500);
+    function abrirModalConductor(id, nombre) {
+        const modal = document.getElementById('modalEliminarConductor');
+        const modalNombre = document.getElementById('modalNombreConductor');
+        const modalBtnEliminar = document.getElementById('modalBtnEliminarConductor');
+        
+        modalNombre.textContent = nombre;
+        modalBtnEliminar.href = '?eliminar_conductor=' + id;
+        
+        modal.classList.add('active');
     }
-});
+
+    function cerrarModalConductor() {
+        document.getElementById('modalEliminarConductor').classList.remove('active');
+    }
+
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') cerrarModalConductor();
+    });
+
+    document.addEventListener('click', function(e) {
+        const modal = document.getElementById('modalEliminarConductor');
+        if (e.target === modal) cerrarModalConductor();
+    });
+
+    document.addEventListener('DOMContentLoaded', function() {
+        const msgExito = document.getElementById('msgExito');
+        if (msgExito) {
+            setTimeout(function() {
+                msgExito.style.opacity = '0';
+                setTimeout(function() { msgExito.style.display = 'none'; }, 500);
+            }, 2500);
+        }
+    });
 </script>
 
 </body>

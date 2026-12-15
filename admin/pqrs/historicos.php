@@ -63,7 +63,7 @@ $tipos_solicitud = [
 // ============================================
 $filtro_tipo          = $_GET['tipo']          ?? '';
 $filtro_gestor        = $_GET['gestor']        ?? '';
-$filtro_sede          = $_GET['sede']          ?? ''; // 🆕
+$filtro_sede          = $_GET['sede']          ?? '';
 $filtro_fecha_desde   = $_GET['fecha_desde']   ?? '';
 $filtro_fecha_hasta   = $_GET['fecha_hasta']   ?? '';
 $filtro_buscar_codigo = trim($_GET['buscar_codigo'] ?? '');
@@ -87,7 +87,7 @@ if (!empty($filtro_placa)) {
     $params[] = '%' . $filtro_placa . '%';
 }
 
-// 🆕 Filtro por sede
+// Filtro por sede
 if (!empty($filtro_sede)) {
     $where[] = "p.ciudad_concesionario = ?";
     $params[] = $filtro_sede;
@@ -134,7 +134,7 @@ $stmt = $pdo->query("
 ");
 $gestores_filtro = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-// 🆕 OBTENER SEDES ÚNICAS
+// OBTENER SEDES ÚNICAS
 $stmt_sedes = $pdo->query("
     SELECT DISTINCT ciudad_concesionario 
     FROM pqrs 
@@ -184,9 +184,9 @@ function url_con_pagina($pagina) {
     return '?' . http_build_query($params);
 }
 
-// ¿Hay filtros activos? (incluye sede)
+// ¿Hay filtros activos?
 $hay_filtros_activos = !empty($filtro_tipo) || !empty($filtro_gestor) 
-                     || !empty($filtro_sede) // 🆕
+                     || !empty($filtro_sede)
                      || !empty($filtro_fecha_desde) || !empty($filtro_fecha_hasta)
                      || !empty($filtro_buscar_codigo)
                      || !empty($filtro_placa);
@@ -382,7 +382,7 @@ $hay_filtros_activos = !empty($filtro_tipo) || !empty($filtro_gestor)
                             </select>
                         </div>
 
-                        <!-- 🆕 FILTRO POR SEDE -->
+                        <!-- FILTRO POR SEDE -->
                         <div class="filtro-grupo">
                             <label><i class="fas fa-map-marker-alt"></i> Sede</label>
                             <select name="sede">
@@ -442,7 +442,7 @@ $hay_filtros_activos = !empty($filtro_tipo) || !empty($filtro_gestor)
                     'url'   => '?' . http_build_query(array_diff_key($_GET, ['placa' => '', 'pagina' => '']))
                 ];
             }
-            // 🆕 Chip de Sede
+            // Chip de Sede
             if (!empty($filtro_sede)) {
                 $chips_activos[] = [
                     'icono' => 'fa-map-marker-alt',
@@ -510,12 +510,18 @@ $hay_filtros_activos = !empty($filtro_tipo) || !empty($filtro_gestor)
                     <?php foreach ($pqrs_lista as $pqrs): 
                         $duracion = $pqrs['dias_duracion'] ?? 0;
                         if ($duracion < 0) $duracion = 0;
+                        
+                        // 🆕 Pasamos el dias_plazo a la función (aunque no se use visualmente, previene errores)
+                        $info_limite = infoFechaFimite($pqrs['fecha_limite'] ?? null, $pqrs['dias_plazo'] ?? null);
                     ?>
                         <a href="ver.php?id=<?php echo $pqrs['id']; ?>" class="pqrs-item">
                             <div class="pqrs-info">
                                 <div class="pqrs-header">
                                     <span class="pqrs-codigo"><?php echo htmlspecialchars($pqrs['codigo']); ?></span>
                                     <span class="pqrs-asunto"><?php echo htmlspecialchars($pqrs['asunto']); ?></span>
+                                    <?php if ($info_limite): ?>
+                                        <span class="badge-fecha <?php echo $info_limite['clase']; ?>" style="font-size: 10px; padding: 2px 6px;"><i class="fas fa-clock"></i> <?php echo $info_limite['texto']; ?></span>
+                                    <?php endif; ?>
                                 </div>
                                 <div class="pqrs-meta">
                                     <span class="cliente-info"><i class="fas fa-user"></i> <?php echo htmlspecialchars($pqrs['nombre_completo']); ?></span>
@@ -525,7 +531,6 @@ $hay_filtros_activos = !empty($filtro_tipo) || !empty($filtro_gestor)
                                     <?php endif; ?>
 
                                     <?php if (!empty($pqrs['ciudad_concesionario'])): ?>
-                                        <!-- 🆕 Mostrar sede si tiene -->
                                         <span class="sede-info"><i class="fas fa-map-marker-alt"></i> <?php echo htmlspecialchars($pqrs['ciudad_concesionario']); ?></span>
                                     <?php endif; ?>
 
