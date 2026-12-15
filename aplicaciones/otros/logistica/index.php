@@ -21,7 +21,8 @@ $marcas_nombres = [
     'faw' => 'FAW',
     'taxis' => 'TAXIS',
     'inventario' => 'INVENTARIO',
-    'autocom' => 'AUTOCOM'
+    'autocom' => 'AUTOCOM',
+    'convenios'  => 'Convenios'
 ];
 ?>
 <!DOCTYPE html>

@@ -97,7 +97,8 @@ $marcas = [
     'faw'        => 'FAW',
     'taxis'      => 'Taxis',
     'inventario' => 'Inventario',
-    'autocom'    => 'AUTOCOM'
+    'autocom'    => 'AUTOCOM',
+    'convenios'  => 'Convenios'
 ];
 ?>
 <!DOCTYPE html>
