@@ -199,7 +199,7 @@ if ($busqueda_realizada) {
         WHERE cod_vendedor = ? 
         AND MONTH(fecha_comision) = ? 
         AND YEAR(fecha_comision) = ?
-        ORDER BY fecha_comision DESC
+        ORDER BY fecha_comision DESC, id ASC
         LIMIT ?, ?
     ");
     $stmt->bindValue(1, $cod_asesor);
