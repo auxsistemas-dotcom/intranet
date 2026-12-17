@@ -2,7 +2,7 @@
 // aplicaciones/otros/sistemas/crear.php - Formulario para crear Ticket
 require_once '../../../includes/config.php';
 require_once '../../../includes/auth_check.php';
-require_once '../../../includes/email_config.php'; // 👈 NUEVO
+require_once '../../../includes/email_config.php';
 
 if (!isset($_SESSION['usuario_id'])) {
     header('Location: ../../../login.php');
@@ -33,13 +33,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $correo       = trim($_POST['correo_contacto'] ?? '');
     $celular      = trim($_POST['celular'] ?? '');
     $anydesk      = trim($_POST['anydesk'] ?? '');
-    $sede         = $sede_defecto; // Viene de la BD, no del POST
+    $sede         = $sede_defecto;
 
     if (empty($categoria_id) || empty($descripcion) || empty($correo) || empty($celular)) {
         $error = "❌ Todos los campos obligatorios (*) deben ser llenados.";
     } else {
         try {
-            // 🔥 LÓGICA PARA EL SLA (Agregamos el nombre de la categoría)
+            // 🔥 LÓGICA PARA EL SLA
             $stmt_cat_time = $pdo->prepare("SELECT nombre, urgencia, tiempo_ticket FROM ticket_categorias WHERE id = ?");
             $stmt_cat_time->execute([$categoria_id]);
             $datos_categoria = $stmt_cat_time->fetch(PDO::FETCH_ASSOC);
@@ -72,6 +72,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt_update = $pdo->prepare("UPDATE tickets SET codigo = ? WHERE id = ?");
             $stmt_update->execute([$codigo_ticket, $ticket_id]);
 
+            // ============================================
+            // 🔄 ASIGNACIÓN ROTATIVA (round-robin)
+            // ============================================
+            // Orden: sistemas (192) → auxiliar.sistemas (107) → auxsistemas (7)
+            $gestores_rotacion = [192, 107, 7];
+            
+            // Obtener el último ID (instantáneo, usa la PK)
+            $stmt = $pdo->query("SELECT MAX(id) FROM tickets");
+            $ultimo_id = (int)$stmt->fetchColumn();
+            
+            // Calcular el siguiente en la rotación
+            $siguiente = ($ultimo_id - 1) % count($gestores_rotacion);
+            $gestor_asignado_id = $gestores_rotacion[$siguiente];
+            
+            // Actualizar el ticket con el gestor asignado
+            $stmt = $pdo->prepare("UPDATE tickets SET gestor_id = ? WHERE id = ?");
+            $stmt->execute([$gestor_asignado_id, $ticket_id]);
+            
+            // Obtener el email del gestor asignado (para el correo)
+            $stmt = $pdo->prepare("SELECT email, nombre_completo FROM usuarios WHERE id = ?");
+            $stmt->execute([$gestor_asignado_id]);
+            $gestor_asignado = $stmt->fetch(PDO::FETCH_ASSOC);
+            $email_asignado = $gestor_asignado['email'] ?? null;
+
             // Procesar archivos adjuntos (Opcionales)
             if (!empty($_FILES['archivos']['name'][0])) {
                 $directorio_destino = "../../../uploads/tickets/" . $ticket_id . "/";
@@ -97,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             // ============================================
-            // 📧 ENVIAR NOTIFICACIÓN A SISTEMAS
+            // 📧 ENVIAR NOTIFICACIÓN SOLO AL ASIGNADO
             // ============================================
             try {
                 enviarNotificacionNuevoTicket(
@@ -113,7 +137,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'fecha_limite'    => $fecha_limite
                     ],
                     $sede,
-                    $solicitante_nombre
+                    $solicitante_nombre,
+                    $email_asignado  // 🆕 solo al asignado
                 );
             } catch (Exception $e) {
                 error_log("⚠️ Error al enviar notificación de ticket: " . $e->getMessage());
@@ -163,7 +188,6 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
         .form-control:focus { border-color: #173742; outline: none; box-shadow: 0 0 0 3px rgba(23,55,66,0.1); }
         textarea.form-control { resize: vertical; min-height: 120px; }
         
-        /* Estilo para el campo bloqueado */
         .form-control[readonly] {
             background-color: #e9ecef;
             cursor: not-allowed;
@@ -174,7 +198,6 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
         .row { display: flex; gap: 20px; }
         .col-6 { flex: 1; }
         
-        /* Estilos para la zona de subida de archivos */
         .file-drop-area {
             border: 2px dashed #b0b8bc;
             background: #f8f9fa;
@@ -190,7 +213,6 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
         .file-drop-area p { font-size: 13px; color: #7f8c8d; margin: 0; }
         .file-drop-area input[type="file"] { position: absolute; width: 100%; height: 100%; top: 0; left: 0; opacity: 0; cursor: pointer; }
 
-        /* Lista de archivos seleccionados */
         .archivos-seleccionados { margin-top: 15px; display: flex; flex-direction: column; gap: 8px; }
         .archivo-item {
             display: flex;
@@ -245,11 +267,9 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
             <h2><i class="fas fa-plus-circle"></i> Crear Nuevo Ticket</h2>
             <form method="POST" action="" enctype="multipart/form-data" id="formTicket">
                 
-                <!-- FILA: Sede y Categoría -->
                 <div class="row">
                     <div class="form-group col-6">
                         <label for="sede">Sede del Solicitante</label>
-                        <!-- Usamos readonly para que el usuario no pueda editarla -->
                         <input type="text" name="sede" id="sede" class="form-control" 
                                value="<?php echo htmlspecialchars($sede_defecto); ?>" readonly>
                     </div>
@@ -296,14 +316,12 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
                 <div class="form-group">
                     <label>Evidencias (Imágenes o Videos) - Opcional</label>
                     
-                    <!-- Zona para hacer clic y subir archivos -->
                     <div class="file-drop-area">
                         <i class="fas fa-cloud-upload-alt"></i>
                         <p>Haz clic aquí para seleccionar archivos (o arrástralos)</p>
                         <input type="file" name="archivos[]" id="archivos" multiple accept="image/*,video/mp4">
                     </div>
                     
-                    <!-- Aquí se pintarán los archivos con su X -->
                     <div class="archivos-seleccionados" id="lista-archivos"></div>
                 </div>
 
@@ -313,18 +331,15 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
     </div>
 
     <script>
-        // Lógica para manejar los archivos y eliminarlos uno por uno
         const inputArchivos = document.getElementById('archivos');
         const listaArchivos = document.getElementById('lista-archivos');
-        // Usamos DataTransfer para poder manipular los archivos que el usuario selecciona
         let dt = new DataTransfer(); 
 
         inputArchivos.addEventListener('change', function(e) {
             const nuevosArchivos = Array.from(e.target.files);
-            const maxSize = 5 * 1024 * 1024; // 5MB
+            const maxSize = 5 * 1024 * 1024;
 
             nuevosArchivos.forEach(file => {
-                // Verificamos que no se repita el mismo archivo por nombre
                 const existe = Array.from(dt.files).some(f => f.name === file.name && f.size === file.size);
                 
                 if (!existe) {
@@ -336,7 +351,6 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
                 }
             });
 
-            // Actualizamos el input con los archivos reales
             inputArchivos.files = dt.files;
             renderizarLista();
         });
@@ -350,7 +364,6 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
                 const item = document.createElement('div');
                 item.className = 'archivo-item';
                 
-                // Elegir icono según el tipo
                 let icono = 'fa-file';
                 if (file.type.startsWith('image/')) icono = 'fa-file-image';
                 if (file.type.startsWith('video/')) icono = 'fa-file-video';
@@ -369,7 +382,6 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
         }
 
         function eliminarArchivo(index) {
-            // Creamos un nuevo DataTransfer sin el archivo que queremos eliminar
             const nuevoDt = new DataTransfer();
             const archivos = Array.from(dt.files);
             
@@ -380,8 +392,8 @@ $categorias = $stmt_cat->fetchAll(PDO::FETCH_ASSOC);
             });
 
             dt = nuevoDt;
-            inputArchivos.files = dt.files; // Actualizamos el input
-            renderizarLista(); // Volvemos a pintar la lista
+            inputArchivos.files = dt.files;
+            renderizarLista();
         }
     </script>
 </body>

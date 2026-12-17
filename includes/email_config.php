@@ -837,14 +837,18 @@ function enviarNotificacionRutaCreada($datos_ruta, $datos_conductor, $acompanant
 // ============================================
 // CORREO: NUEVO TICKET CREADO (NOTIFICACIÓN A SISTEMAS)
 // ============================================
-function enviarNotificacionNuevoTicket($datos_ticket, $sede, $solicitante_nombre) {
+function enviarNotificacionNuevoTicket($datos_ticket, $sede, $solicitante_nombre, $email_asignado = null) {
     
-    // 📧 Destinatarios de Sistemas
-    $destinatarios = [
-        'sistemas@armotor.com',
-        'auxsistemas@armotor.com',
-        'auxiliar.sistemas@armotor.com'
-    ];
+    // 📧 Si no se pasa email_asignado, usar los 3 (fallback)
+    if (!empty($email_asignado)) {
+        $destinatarios = [$email_asignado];
+    } else {
+        $destinatarios = [
+            'sistemas@armotor.com',
+            'auxsistemas@armotor.com',
+            'auxiliar.sistemas@armotor.com'
+        ];
+    }
     
     $url_base = getUrlBase();
     
