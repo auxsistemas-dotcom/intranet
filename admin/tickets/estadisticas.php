@@ -12,23 +12,21 @@ $rol_usuario = (int)($_SESSION['rol'] ?? 3);
 $usuario_id  = (int)($_SESSION['usuario_id']);
 
 // ============================================
-// ✅ VERIFICAR ACCESO: SOLO admin (rol 1) o autorizados (por email)
+// ✅ VERIFICAR ACCESO: SOLO emails autorizados
 // ============================================
 $stmt_email = $pdo->prepare("SELECT email FROM usuarios WHERE id = ?");
 $stmt_email->execute([$usuario_id]);
 $email_usuario = $stmt_email->fetchColumn() ?: '';
 
-$es_admin = ($rol_usuario === 1);
-
 // 🆕 Lista de emails autorizados para ver estadísticas
 $emails_autorizados = [
-    'sistemas@armotor.com',
+    'sistemas@armotor.com',      // Edward
+    // 'otro@armotor.com',        // Agregar más aquí si es necesario
 ];
 
 $es_autorizado = in_array($email_usuario, $emails_autorizados);
-$puede_ver_estadisticas = $es_admin || $es_autorizado;
 
-if (!$puede_ver_estadisticas) {
+if (!$es_autorizado) {
     $_SESSION['error'] = "❌ No tienes permiso para ver las estadísticas.";
     header('Location: index.php');
     exit();

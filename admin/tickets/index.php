@@ -19,22 +19,18 @@ if ($rol_usuario != 1 && $rol_usuario != 2) {
 }
 
 // ============================================
-// ✅ ¿PUEDE VER ESTADÍSTICAS? (admin o emails autorizados)
+// ✅ ¿PUEDE VER ESTADÍSTICAS? (solo emails autorizados)
 // ============================================
 $stmt_email = $pdo->prepare("SELECT email FROM usuarios WHERE id = ?");
 $stmt_email->execute([$usuario_id]);
 $email_usuario = $stmt_email->fetchColumn() ?: '';
 
-$es_admin = ($rol_usuario === 1);
-
 // 🆕 Lista de emails autorizados para ver estadísticas
 $emails_autorizados = [
-    'sistemas@armotor.com',      // Edward
-    // 'otro@armotor.com',        // Agregar más aquí si es necesario
+    'sistemas@armotor.com',
 ];
 
-$es_autorizado = in_array($email_usuario, $emails_autorizados);
-$puede_ver_estadisticas = $es_admin || $es_autorizado;
+$puede_ver_estadisticas = in_array($email_usuario, $emails_autorizados);
 
 // ============================================
 // FUNCIÓN PARA CALCULAR EL TIEMPO RESTANTE (SLA)
@@ -151,10 +147,6 @@ $sql = "SELECT t.*,
         LEFT JOIN usuarios g ON t.gestor_id = g.id
         $where_clause
         ORDER BY 
-            CASE t.estado 
-                WHEN 'abierto' THEN 1 
-                WHEN 'en_proceso' THEN 2 
-            END, 
             t.creado_el DESC,
             t.id ASC
         LIMIT $por_pagina OFFSET $offset";
@@ -192,7 +184,7 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Poppins', sans-serif; background: #d3d3d3; color: #2c3e50; }
-        .container { max-width: 1300px; margin: 0 auto; padding: 20px; }
+        .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
 
         /* HEADER */
         .header { background: #12232b; margin-bottom: 30px; border-bottom: 3px solid #173742; }
