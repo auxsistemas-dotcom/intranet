@@ -380,8 +380,10 @@ $rol_usuario = isset($usuario['rol']) ? $usuario['rol'] : null;
                 <?php if (isset($_SESSION['usuario_id'])): ?>
                     <i class="fas fa-user-check"></i>
                     <span>Bienvenido, <strong><?php echo htmlspecialchars($nombre_usuario); ?></strong></span>
-                    <?php if ($rol_usuario === 'admin'): ?>
-                        <a href="../../admin/index.php" class="admin-panel-btn">
+                    <?php if ($_SESSION['rol'] == 1 || $_SESSION['rol'] == 2): ?>
+                        <a href="../../admin/index.php" style="color: #445960; margin-left: 10px; text-decoration: none; transition: all 0.3s ease; display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border-radius: 8px; font-weight: 500;"
+                        onmouseover="this.style.background='#ffc107'; this.style.color='#12232b'; this.style.transform='translateY(-2px)'; this.style.boxShadow='0 4px 15px rgba(255,193,7,0.3)';"
+                        onmouseout="this.style.background='transparent'; this.style.color='#445960'; this.style.transform='translateY(0)'; this.style.boxShadow='none';">
                             <i class="fas fa-cog"></i> Panel Administrador
                         </a>
                     <?php endif; ?>

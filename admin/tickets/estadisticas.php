@@ -9,9 +9,28 @@ if (!isset($_SESSION['usuario_id'])) {
 }
 
 $rol_usuario = (int)($_SESSION['rol'] ?? 3);
-if ($rol_usuario !== 1 && $rol_usuario !== 2) {
+$usuario_id  = (int)($_SESSION['usuario_id']);
+
+// ============================================
+// ✅ VERIFICAR ACCESO: SOLO admin (rol 1) o autorizados (por email)
+// ============================================
+$stmt_email = $pdo->prepare("SELECT email FROM usuarios WHERE id = ?");
+$stmt_email->execute([$usuario_id]);
+$email_usuario = $stmt_email->fetchColumn() ?: '';
+
+$es_admin = ($rol_usuario === 1);
+
+// 🆕 Lista de emails autorizados para ver estadísticas
+$emails_autorizados = [
+    'sistemas@armotor.com',
+];
+
+$es_autorizado = in_array($email_usuario, $emails_autorizados);
+$puede_ver_estadisticas = $es_admin || $es_autorizado;
+
+if (!$puede_ver_estadisticas) {
     $_SESSION['error'] = "❌ No tienes permiso para ver las estadísticas.";
-    header('Location: ../../index.php');
+    header('Location: index.php');
     exit();
 }
 
@@ -297,7 +316,7 @@ $sin_asignar = $stmt_sin_asignar->fetch(PDO::FETCH_ASSOC)['total'];
                 responsive: true,
                 maintainAspectRatio: false,
                 scales: {
-                    x: { stacked: true }, // Apila las barras
+                    x: { stacked: true },
                     y: { stacked: true, beginAtZero: true }
                 },
                 plugins: {

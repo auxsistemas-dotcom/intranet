@@ -3,41 +3,38 @@
 require_once '../../includes/config.php';
 require_once '../../includes/auth_check.php';
 
-// ✅ VERIFICAR ACCESO
+// ✅ VERIFICAR ACCESO: Administradores (rol_id = 1) o Supervisores (rol_id = 2)
 if (!isset($_SESSION['usuario_id'])) {
     header('Location: ../login.php');
     exit();
 }
 
 $rol_usuario = $_SESSION['rol'] ?? 3;
-$usuario_id = $_SESSION['usuario_id'];
+$usuario_id  = $_SESSION['usuario_id'];
 
-// Admin: acceso total
-if ($rol_usuario == 1) {
-    // Tiene acceso
-} 
-// Supervisor: verificar permiso
-elseif ($rol_usuario == 2) {
-    $stmt = $pdo->prepare("
-        SELECT COUNT(*) as tiene_permiso 
-        FROM permisos_usuarios pu
-        JOIN modulos m ON pu.modulo_id = m.id
-        WHERE pu.usuario_id = ? AND m.nombre = 'comercial' AND m.activo = 1
-    ");
-    $stmt->execute([$usuario_id]);
-    $permiso = $stmt->fetch(PDO::FETCH_ASSOC);
-    
-    if (!$permiso || $permiso['tiene_permiso'] == 0) {
-        $_SESSION['error'] = "❌ No tienes permiso para acceder al módulo Comercial";
-        header('Location: ../index.php');
-        exit();
-    }
-} 
-// Usuario normal: sin acceso
-else {
-    header('Location: ../index.php');
+if ($rol_usuario != 1 && $rol_usuario != 2) {
+    $_SESSION['error'] = "❌ No tienes permiso para Gestionar Tickets";
+    header('Location: ../../index.php');
     exit();
 }
+
+// ============================================
+// ✅ ¿PUEDE VER ESTADÍSTICAS? (admin o emails autorizados)
+// ============================================
+$stmt_email = $pdo->prepare("SELECT email FROM usuarios WHERE id = ?");
+$stmt_email->execute([$usuario_id]);
+$email_usuario = $stmt_email->fetchColumn() ?: '';
+
+$es_admin = ($rol_usuario === 1);
+
+// 🆕 Lista de emails autorizados para ver estadísticas
+$emails_autorizados = [
+    'sistemas@armotor.com',      // Edward
+    // 'otro@armotor.com',        // Agregar más aquí si es necesario
+];
+
+$es_autorizado = in_array($email_usuario, $emails_autorizados);
+$puede_ver_estadisticas = $es_admin || $es_autorizado;
 
 // ============================================
 // FUNCIÓN PARA CALCULAR EL TIEMPO RESTANTE (SLA)
@@ -104,7 +101,7 @@ $where_clause = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
 // ============================================
 // PAGINACIÓN
 // ============================================
-$por_pagina = 10; // 🆕 10 tickets por página
+$por_pagina = 10;
 $pagina_actual = isset($_GET['pagina']) ? max(1, intval($_GET['pagina'])) : 1;
 
 // Contar total con filtros aplicados
@@ -140,6 +137,9 @@ $total_cerrados = $stmt_kpi_cerrados->fetch(PDO::FETCH_ASSOC)['total'];
 // ============================================
 // LISTADO DE TICKETS (PAGINADO)
 // ============================================
+// ⚠️ IMPORTANTE: ORDER BY ... t.id ASC para que el orden sea determinístico.
+// Si no, cuando varios tickets tienen la misma fecha, MySQL puede devolverlos en cualquier orden
+// y repetirlos entre páginas.
 $sql = "SELECT t.*, 
                u.nombre_completo as usuario_nombre, 
                c.nombre as categoria_nombre,
@@ -155,7 +155,8 @@ $sql = "SELECT t.*,
                 WHEN 'abierto' THEN 1 
                 WHEN 'en_proceso' THEN 2 
             END, 
-            t.creado_el DESC
+            t.creado_el DESC,
+            t.id ASC
         LIMIT $por_pagina OFFSET $offset";
 
 $stmt = $pdo->prepare($sql);
@@ -210,8 +211,8 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
         .btn-estadisticas:hover { background: #2980b9; color: white; }
 
         /* MENSAJES */
-        .mensaje-exito { background: #d4edda; color: #155724; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #c3e6cb; }
-        .mensaje-error { background: #f8d7da; color: #721c24; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #f5c6cb; }
+        .mensaje-exito { background: #d4edda; color: #155724; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #c3e6cb; transition: opacity 0.5s ease; }
+        .mensaje-error { background: #f8d7da; color: #721c24; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #f5c6cb; transition: opacity 0.5s ease; }
 
         /* DASHBOARD */
         .dashboard-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 30px; }
@@ -313,9 +314,15 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
             </div>
             
             <div class="header-actions">
-                <a href="estadisticas.php" class="btn-volver btn-estadisticas">
-                    <i class="fas fa-chart-line"></i> Estadísticas
-                </a>
+                <?php if ($puede_ver_estadisticas): ?>
+                    <a href="estadisticas.php" class="btn-volver btn-estadisticas">
+                        <i class="fas fa-chart-line"></i> Estadísticas
+                    </a>
+                <?php else: ?>
+                    <span class="btn-volver btn-estadisticas" style="opacity: 0.4; cursor: not-allowed; pointer-events: none;" title="Solo administradores y autorizados">
+                        <i class="fas fa-chart-line"></i> Estadísticas
+                    </span>
+                <?php endif; ?>
 
                 <?php if ($rol_usuario === 1): ?>
                     <a href="gestores.php" class="btn-volver btn-gestor">
@@ -331,8 +338,8 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
     </header>
 
     <div class="container">
-        <?php if ($mensaje): ?><div class="mensaje-exito"><i class="fas fa-check-circle"></i> <?php echo htmlspecialchars($mensaje); ?></div><?php endif; ?>
-        <?php if ($error): ?><div class="mensaje-error"><i class="fas fa-exclamation-circle"></i> <?php echo htmlspecialchars($error); ?></div><?php endif; ?>
+        <?php if ($mensaje): ?><div class="mensaje-exito" id="mensajeExito"><i class="fas fa-check-circle"></i> <?php echo htmlspecialchars($mensaje); ?></div><?php endif; ?>
+        <?php if ($error): ?><div class="mensaje-error" id="mensajeError"><i class="fas fa-exclamation-circle"></i> <?php echo htmlspecialchars($error); ?></div><?php endif; ?>
 
         <!-- KPIs -->
         <div class="dashboard-cards">
@@ -531,5 +538,33 @@ unset($_SESSION['mensaje'], $_SESSION['error']);
             <?php endif; ?>
         </div>
     </div>
+
+    <!-- ============================================ -->
+    <!-- SCRIPT PARA OCULTAR NOTIFICACIONES (2 SEG) -->
+    <!-- ============================================ -->
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const mensajeExito = document.getElementById('mensajeExito');
+            const mensajeError = document.getElementById('mensajeError');
+
+            if (mensajeExito) {
+                setTimeout(function() {
+                    mensajeExito.style.opacity = '0';
+                    setTimeout(function() {
+                        mensajeExito.remove();
+                    }, 500);
+                }, 2000);
+            }
+
+            if (mensajeError) {
+                setTimeout(function() {
+                    mensajeError.style.opacity = '0';
+                    setTimeout(function() {
+                        mensajeError.remove();
+                    }, 500);
+                }, 2000);
+            }
+        });
+    </script>
 </body>
 </html>

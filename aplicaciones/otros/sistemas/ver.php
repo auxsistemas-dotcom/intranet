@@ -66,6 +66,29 @@ $adjuntos = $stmt_adj->fetchAll(PDO::FETCH_ASSOC);
         .dato-box p { font-size: 14px; font-weight: 600; color: #2c3e50; }
         
         .descripcion { background: #f8f9fa; padding: 20px; border-radius: 8px; border: 1px dashed #ccc; font-size: 14px; line-height: 1.6; }
+
+        /* 🆕 OBSERVACIÓN DE CIERRE */
+        .observacion-box {
+            background: #eafaf1;
+            border: 1px solid #a9dfbf;
+            border-left: 4px solid #27ae60;
+            padding: 20px;
+            border-radius: 8px;
+            font-size: 14px;
+            line-height: 1.7;
+            color: #196f3d;
+            white-space: pre-wrap;
+        }
+        .observacion-fecha {
+            font-size: 11px;
+            color: #7f8c8d;
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px dashed #a9dfbf;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
         
         .adjuntos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; }
         .adjunto-item { border: 1px solid #eee; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
@@ -149,6 +172,23 @@ $adjuntos = $stmt_adj->fetchAll(PDO::FETCH_ASSOC);
                 </div>
             <?php endif; ?>
         </div>
+
+        <!-- 🆕 OBSERVACIÓN DE CIERRE (ahora debajo de Evidencias Adjuntas) -->
+        <?php if ($ticket['estado'] === 'cerrado' && !empty($ticket['observacion_cierre'])): ?>
+        <div class="card">
+            <h2 style="border-left-color: #27ae60; color: #196f3d;">
+                <i class="fas fa-check-circle" style="color: #27ae60;"></i> 
+                Solución / Observación de cierre
+            </h2>
+            <div class="observacion-box"><?php echo htmlspecialchars($ticket['observacion_cierre']); ?></div>
+            <?php if (!empty($ticket['actualizado_el'])): ?>
+                <div class="observacion-fecha">
+                    <i class="fas fa-calendar-check"></i>
+                    Cerrado el <?php echo date('d/m/Y H:i', strtotime($ticket['actualizado_el'])); ?>
+                </div>
+            <?php endif; ?>
+        </div>
+        <?php endif; ?>
     </div>
 </body>
 </html>

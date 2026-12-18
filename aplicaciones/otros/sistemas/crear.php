@@ -73,28 +73,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt_update->execute([$codigo_ticket, $ticket_id]);
 
             // ============================================
-            // 🔄 ASIGNACIÓN ROTATIVA (round-robin)
+            // 🔄 ASIGNACIÓN ROTATIVA (round-robin) - POR EMAIL
             // ============================================
-            // Orden: sistemas (192) → auxiliar.sistemas (107) → auxsistemas (7)
-            $gestores_rotacion = [192, 107, 7];
-            
-            // Obtener el último ID (instantáneo, usa la PK)
-            $stmt = $pdo->query("SELECT MAX(id) FROM tickets");
-            $ultimo_id = (int)$stmt->fetchColumn();
-            
-            // Calcular el siguiente en la rotación
-            $siguiente = ($ultimo_id - 1) % count($gestores_rotacion);
-            $gestor_asignado_id = $gestores_rotacion[$siguiente];
-            
-            // Actualizar el ticket con el gestor asignado
-            $stmt = $pdo->prepare("UPDATE tickets SET gestor_id = ? WHERE id = ?");
-            $stmt->execute([$gestor_asignado_id, $ticket_id]);
-            
-            // Obtener el email del gestor asignado (para el correo)
-            $stmt = $pdo->prepare("SELECT email, nombre_completo FROM usuarios WHERE id = ?");
-            $stmt->execute([$gestor_asignado_id]);
-            $gestor_asignado = $stmt->fetch(PDO::FETCH_ASSOC);
-            $email_asignado = $gestor_asignado['email'] ?? null;
+            // Buscar los IDs reales de los 3 técnicos por email (funciona en cualquier entorno)
+            // Orden: sistemas → auxiliar.sistemas → auxsistemas
+            $stmt_gestores = $pdo->prepare("
+                SELECT id FROM usuarios 
+                WHERE email IN ('sistemas@armotor.com', 'auxiliar.sistemas@armotor.com', 'auxsistemas@armotor.com')
+                ORDER BY FIELD(email, 'sistemas@armotor.com', 'auxiliar.sistemas@armotor.com', 'auxsistemas@armotor.com')
+            ");
+            $stmt_gestores->execute();
+            $gestores_rotacion = $stmt_gestores->fetchAll(PDO::FETCH_COLUMN);
+
+            // Fallback: si faltan técnicos (ej. en local), el ticket se crea sin asignar
+            if (count($gestores_rotacion) < 3) {
+                error_log("⚠️ No se encontraron los 3 gestores para la rotación de tickets. Encontrados: " . count($gestores_rotacion));
+                $email_asignado = null;
+                // El ticket queda sin asignar (gestor_id = NULL)
+            } else {
+                // Obtener el último ID (instantáneo, usa la PK)
+                $stmt = $pdo->query("SELECT MAX(id) FROM tickets");
+                $ultimo_id = (int)$stmt->fetchColumn();
+                
+                // Calcular el siguiente en la rotación
+                $siguiente = ($ultimo_id - 1) % count($gestores_rotacion);
+                $gestor_asignado_id = $gestores_rotacion[$siguiente];
+                
+                // Actualizar el ticket con el gestor asignado
+                $stmt = $pdo->prepare("UPDATE tickets SET gestor_id = ? WHERE id = ?");
+                $stmt->execute([$gestor_asignado_id, $ticket_id]);
+                
+                // Obtener el email del gestor asignado (para el correo)
+                $stmt = $pdo->prepare("SELECT email, nombre_completo FROM usuarios WHERE id = ?");
+                $stmt->execute([$gestor_asignado_id]);
+                $gestor_asignado = $stmt->fetch(PDO::FETCH_ASSOC);
+                $email_asignado = $gestor_asignado['email'] ?? null;
+            }
 
             // Procesar archivos adjuntos (Opcionales)
             if (!empty($_FILES['archivos']['name'][0])) {
@@ -123,25 +137,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // ============================================
             // 📧 ENVIAR NOTIFICACIÓN SOLO AL ASIGNADO
             // ============================================
-            try {
-                enviarNotificacionNuevoTicket(
-                    [
-                        'id'              => $ticket_id,
-                        'codigo'          => $codigo_ticket,
-                        'categoria'       => $categoria_nombre,
-                        'urgencia'        => $urgencia,
-                        'descripcion'     => $descripcion,
-                        'correo_contacto' => $correo,
-                        'celular'         => $celular,
-                        'anydesk'         => $anydesk,
-                        'fecha_limite'    => $fecha_limite
-                    ],
-                    $sede,
-                    $solicitante_nombre,
-                    $email_asignado  // 🆕 solo al asignado
-                );
-            } catch (Exception $e) {
-                error_log("⚠️ Error al enviar notificación de ticket: " . $e->getMessage());
+            if (!empty($email_asignado)) {
+                try {
+                    enviarNotificacionNuevoTicket(
+                        [
+                            'id'              => $ticket_id,
+                            'codigo'          => $codigo_ticket,
+                            'categoria'       => $categoria_nombre,
+                            'urgencia'        => $urgencia,
+                            'descripcion'     => $descripcion,
+                            'correo_contacto' => $correo,
+                            'celular'         => $celular,
+                            'anydesk'         => $anydesk,
+                            'fecha_limite'    => $fecha_limite
+                        ],
+                        $sede,
+                        $solicitante_nombre,
+                        $email_asignado
+                    );
+                } catch (Exception $e) {
+                    error_log("⚠️ Error al enviar notificación de ticket: " . $e->getMessage());
+                }
             }
 
             $_SESSION['mensaje'] = "✅ ¡Ticket <strong>$codigo_ticket</strong> creado exitosamente! El equipo de Sistemas lo revisará a la brevedad.";

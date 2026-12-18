@@ -52,12 +52,15 @@ $offset = ($pagina_actual - 1) * $por_pagina;
 // ============================================
 // LISTADO DE TICKETS DEL USUARIO (PAGINADO)
 // ============================================
+// ⚠️ IMPORTANTE: ORDER BY t.creado_el DESC, t.id ASC para que el orden sea determinístico.
+// Si no, cuando varios tickets tienen la misma fecha, MySQL puede devolverlos en cualquier orden
+// y repetirlos entre páginas.
 $stmt_tickets = $pdo->prepare("
     SELECT t.*, c.nombre as categoria_nombre 
     FROM tickets t
     LEFT JOIN ticket_categorias c ON t.categoria_id = c.id
     WHERE t.usuario_id = ?
-    ORDER BY t.creado_el DESC
+    ORDER BY t.creado_el DESC, t.id ASC
     LIMIT $por_pagina OFFSET $offset
 ");
 $stmt_tickets->execute([$usuario_id]);
@@ -87,7 +90,7 @@ $tickets = $stmt_tickets->fetchAll(PDO::FETCH_ASSOC);
         .btn-volver:hover { background: #ffc107; color: #12232b; transform: translateY(-2px); }
 
         /* ===== MENSAJES ===== */
-        .mensaje-exito { background: #d4edda; color: #155724; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #c3e6cb; }
+        .mensaje-exito { background: #d4edda; color: #155724; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #c3e6cb; transition: opacity 0.5s ease; }
         .mensaje-error { background: #f8d7da; color: #721c24; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #f5c6cb; }
 
         /* ===== BOTÓN CREAR ===== */
