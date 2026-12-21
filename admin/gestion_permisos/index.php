@@ -20,6 +20,22 @@ if ($rol_usuario != 1 && $rol_usuario != 2) {
     exit();
 }
 
+// ============================================
+// ✅ ¿PUEDE VER REPORTES? (solo emails autorizados)
+// ============================================
+$stmt_email = $pdo->prepare("SELECT email FROM usuarios WHERE id = ?");
+$stmt_email->execute([$usuario_id]);
+$email_usuario = $stmt_email->fetchColumn() ?: '';
+
+// 🆕 Lista de emails autorizados para ver reportes
+$emails_autorizados = [
+    'sistemas@armotor.com',
+    'auxsistemas@armotor.com',
+    'auxiliar.sistemas@armotor.com'
+];
+
+$puede_ver_reportes = in_array($email_usuario, $emails_autorizados);
+
 $mensaje = '';
 $error = '';
 
@@ -201,6 +217,11 @@ $estados = [
             transform: translateY(-2px);
         }
 
+        /* ===== HEADER ACTIONS ===== */
+        .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+        .btn-reportes { background: #27ae60; color: white; }
+        .btn-reportes:hover { background: #219a52; color: white; }
+
         /* ===== DASHBOARD CARDS ===== */
         .dashboard-cards {
             display: grid;
@@ -252,7 +273,7 @@ $estados = [
             margin-bottom: 20px;
         }
 
-        .header-actions {
+        .header-actions-card {
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -567,7 +588,7 @@ $estados = [
 
         @media (max-width: 768px) {
             .container { padding: 10px; }
-            .header-actions { flex-direction: column; align-items: stretch; }
+            .header-actions-card { flex-direction: column; align-items: stretch; }
             table { font-size: 12px; }
             th, td { padding: 8px 10px; }
             .dashboard-cards { grid-template-columns: repeat(2, 1fr); }
@@ -589,9 +610,21 @@ $estados = [
                 <img src="../../uploads/logo/30-años-blanco.webp" alt="logo intranet" style="display: flex; width: 130px;">
                 <small style="color: #8aa8b8;">| Gestionar Permisos</small>
             </div>
-            <a href="../index.php" class="btn-volver">
-                <i class="fas fa-arrow-left"></i> Volver
-            </a>
+            <div class="header-actions">
+                <?php if ($puede_ver_reportes): ?>
+                    <a href="reportes.php" class="btn-volver btn-reportes">
+                        <i class="fas fa-file-excel"></i> Reportes Excel
+                    </a>
+                <?php else: ?>
+                    <span class="btn-volver btn-reportes" style="opacity: 0.4; cursor: not-allowed; pointer-events: none;" title="Solo administradores y autorizados">
+                        <i class="fas fa-file-excel"></i> Reportes Excel
+                    </span>
+                <?php endif; ?>
+                
+                <a href="../index.php" class="btn-volver">
+                    <i class="fas fa-arrow-left"></i> Volver
+                </a>
+            </div>
         </div>
     </header>
 
@@ -630,7 +663,7 @@ $estados = [
 
         <!-- ===== LISTA DE SOLICITUDES ===== -->
         <div class="card">
-            <div class="header-actions">
+            <div class="header-actions-card">
                 <div>
                     <h2><i class="fas fa-list"></i> <?php echo $titulo_pagina; ?></h2>
                     <p class="subtitle"><?php echo $descripcion_pagina; ?></p>
@@ -739,11 +772,9 @@ $estados = [
                                         </a>
 
                                         <?php if ($solicitud['estado'] == 'pendiente'): ?>
-                                            <!-- Botón Aprobar con Modal -->
                                             <button type="button" class="btn-accion btn-aprobar" onclick="abrirModalAprobar(<?php echo $solicitud['id']; ?>, '<?php echo addslashes($solicitud['solicitante_nombre']); ?>')" title="Aprobar">
                                                 <i class="fas fa-check"></i>
                                             </button>
-                                            <!-- Botón Rechazar con Modal -->
                                             <button type="button" class="btn-accion btn-rechazar" onclick="abrirModalRechazar(<?php echo $solicitud['id']; ?>, '<?php echo addslashes($solicitud['solicitante_nombre']); ?>')" title="Rechazar">
                                                 <i class="fas fa-times"></i>
                                             </button>
@@ -766,9 +797,7 @@ $estados = [
         </div>
     </div>
 
-    <!-- ============================================ -->
     <!-- MODAL APROBAR -->
-    <!-- ============================================ -->
     <div class="modal-overlay" id="modalAprobar">
         <div class="modal-container">
             <button class="modal-close" onclick="cerrarModal('modalAprobar')">
@@ -796,9 +825,7 @@ $estados = [
         </div>
     </div>
 
-    <!-- ============================================ -->
     <!-- MODAL RECHAZAR -->
-    <!-- ============================================ -->
     <div class="modal-overlay" id="modalRechazar">
         <div class="modal-container">
             <button class="modal-close" onclick="cerrarModal('modalRechazar')">
@@ -827,10 +854,6 @@ $estados = [
     </div>
 
     <script>
-        // ============================================
-        // MODALES PARA APROBAR/RECHAZAR
-        // ============================================
-
         function abrirModalAprobar(id, solicitante) {
             document.getElementById('aprobarId').value = id;
             document.getElementById('aprobarSolicitante').textContent = solicitante;
@@ -850,7 +873,6 @@ $estados = [
             document.body.style.overflow = 'auto';
         }
 
-        // Cerrar modal al hacer clic fuera
         document.addEventListener('click', function(e) {
             if (e.target.classList.contains('modal-overlay')) {
                 e.target.classList.remove('active');
@@ -858,7 +880,6 @@ $estados = [
             }
         });
 
-        // Cerrar modal con tecla ESC
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') {
                 document.querySelectorAll('.modal-overlay.active').forEach(function(modal) {
@@ -868,12 +889,7 @@ $estados = [
             }
         });
 
-        // ============================================
-        // OCULTAR MENSAJE DE ÉXITO/ERROR A LOS 2 SEGUNDOS
-        // ============================================
-        
         document.addEventListener('DOMContentLoaded', function() {
-            // Mensaje de éxito
             const mensajeExito = document.getElementById('mensajeExito');
             if (mensajeExito) {
                 setTimeout(function() {
@@ -885,7 +901,6 @@ $estados = [
                 }, 2000);
             }
 
-            // Mensaje de error
             const mensajeError = document.getElementById('mensajeError');
             if (mensajeError) {
                 setTimeout(function() {
