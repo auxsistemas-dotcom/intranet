@@ -3,6 +3,7 @@
 // Helper para sincronizar PQRS desde la API de Google Apps Script
 // ✅ Sincronizado con el formulario NUEVO de 13 columnas (A → M)
 // ✅ SIN autoriza_datos (el checkbox del Forms no se guarda en BD)
+// ✅ ACTUALIZA el correo si cambió y reenvía la PQRS
 
 require_once __DIR__ . '/pqrs_api.php';
 require_once __DIR__ . '/pqrs_consecutivos.php';
@@ -51,8 +52,10 @@ function sincronizarPQRS($pdo) {
     // 2. Preparar consultas
     // ============================================
     // Buscar duplicado por documento + marca_temporal (más robusto que fila_sheet)
+    // 🆕 Ahora incluimos email_contacto y nombre_completo para comparar
     $stmt_check = $pdo->prepare("
-        SELECT id, codigo FROM pqrs
+        SELECT id, codigo, email_contacto, nombre_completo, tipo_solicitud, asunto, descripcion, fecha_radicacion
+        FROM pqrs
         WHERE documento = ? AND marca_temporal = ?
         LIMIT 1
     ");
@@ -65,6 +68,19 @@ function sincronizarPQRS($pdo) {
          ciudad_concesionario, tipo_solicitud, marca_vh, placa, relacionada_vh,
          asunto, descripcion, estado, creado_el) 
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'abierto', NOW())
+    ");
+
+    // 🆕 UPDATE para actualizar el correo (y otros campos que puedan cambiar)
+    $stmt_update = $pdo->prepare("
+        UPDATE pqrs 
+        SET email_contacto = ?, 
+            nombre_completo = ?,
+            celular = ?,
+            ciudad_concesionario = ?,
+            asunto = ?,
+            descripcion = ?,
+            actualizado_el = NOW()
+        WHERE id = ?
     ");
 
     // ============================================
@@ -106,8 +122,67 @@ function sincronizarPQRS($pdo) {
             $existente = $stmt_check->fetch(PDO::FETCH_ASSOC);
 
             if ($existente) {
-                $resultado['omitidas']++;
-                $resultado['detalles'][] = "⏭️ Ya existe: {$existente['codigo']} (doc $documento)";
+                // ============================================
+                // 🔄 YA EXISTE → verificar si el correo cambió
+                // ============================================
+                $correo_viejo = trim($existente['email_contacto'] ?? '');
+                $correo_nuevo = trim($item['email_contacto'] ?? '');
+                
+                // Comparar correos (normalizado: trim + lowercase)
+                $cambio_correo = (strtolower($correo_viejo) !== strtolower($correo_nuevo));
+                
+                if ($cambio_correo && !empty($correo_nuevo)) {
+                    // 🆕 Actualizar el correo (y otros campos que puedan haber cambiado)
+                    $stmt_update->execute([
+                        $correo_nuevo,
+                        $item['nombre_completo']       ?? $existente['nombre_completo'],
+                        $item['celular']               ?? '',
+                        $item['ciudad_concesionario']  ?? '',
+                        $item['asunto']                ?? $existente['asunto'],
+                        $item['descripcion']           ?? $existente['descripcion'],
+                        $existente['id']
+                    ]);
+                    
+                    $resultado['actualizadas']++;
+                    $resultado['detalles'][] = "🔄 Correo actualizado en {$existente['codigo']}: $correo_viejo → $correo_nuevo";
+                    
+                    // 🆕 Reenviar la PQRS al nuevo correo
+                    if (filter_var($correo_nuevo, FILTER_VALIDATE_EMAIL)) {
+                        try {
+                            $correo_enviado = enviarCorreoRadicadoPQRS(
+                                $correo_nuevo,
+                                $item['nombre_completo'] ?? $existente['nombre_completo'],
+                                $existente['codigo'],
+                                [
+                                    'tipo_solicitud'   => $tipo_solicitud,
+                                    'asunto'           => $item['asunto'] ?? $existente['asunto'],
+                                    'descripcion'      => $item['descripcion'] ?? $existente['descripcion'],
+                                    'fecha_radicacion' => $existente['fecha_radicacion']
+                                ]
+                            );
+
+                            if ($correo_enviado) {
+                                $resultado['correos_enviados']++;
+                                $resultado['detalles'][] = "📧 Correo REENVIADO a $correo_nuevo";
+                            } else {
+                                $resultado['correos_fallidos']++;
+                                $resultado['detalles'][] = "⚠️ Fallo al reenviar correo a $correo_nuevo";
+                                error_log("⚠️ Fallo al reenviar correo PQRS {$existente['codigo']} a $correo_nuevo");
+                            }
+                        } catch (Exception $e) {
+                            $resultado['correos_fallidos']++;
+                            $resultado['detalles'][] = "❌ Error al reenviar correo: " . $e->getMessage();
+                            error_log("❌ Error al reenviar correo PQRS {$existente['codigo']}: " . $e->getMessage());
+                        }
+                    } else {
+                        $resultado['detalles'][] = "⚠️ Email inválido para reenvío: $correo_nuevo";
+                    }
+                } else {
+                    // El correo NO cambió → omitir
+                    $resultado['omitidas']++;
+                    $resultado['detalles'][] = "⏭️ Ya existe: {$existente['codigo']} (doc $documento)";
+                }
+                
                 continue;
             }
 
@@ -190,18 +265,19 @@ function sincronizarPQRS($pdo) {
     }
 
     // ============================================
-    // 4. Mensaje final (Formato simplificado)
+    // 4. Mensaje final
     // ============================================
     $nuevas = (int)$resultado['insertadas'];
     $omitidas = (int)$resultado['omitidas'];
+    $actualizadas = (int)$resultado['actualizadas'];
 
-    // Si hubo errores, los mostramos para que no pasen desapercibidos
     $sufijo_errores = ($resultado['errores'] > 0) ? " ({$resultado['errores']} con error)" : "";
+    $sufijo_actualizadas = ($actualizadas > 0) ? " - <strong>{$actualizadas} actualizadas</strong>" : "";
 
-    if ($nuevas === 0 && $omitidas === 0 && $resultado['errores'] === 0) {
+    if ($nuevas === 0 && $omitidas === 0 && $actualizadas === 0 && $resultado['errores'] === 0) {
         $resultado['mensaje'] = 'No se encontraron PQRS nuevas por importar.';
     } else {
-        $resultado['mensaje'] = "✅ <strong>{$omitidas} PQRS ya sincronizadas</strong> - <strong>{$nuevas} nuevas</strong>{$sufijo_errores}.";
+        $resultado['mensaje'] = "✅ <strong>{$omitidas} PQRS ya sincronizadas</strong> - <strong>{$nuevas} nuevas</strong>{$sufijo_actualizadas}{$sufijo_errores}.";
     }
 
     return $resultado;
